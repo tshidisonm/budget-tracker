@@ -1,104 +1,197 @@
 # Budget Ledger PWA
 
-A tiny installable web app for tracking a monthly budget. Data lives in a
-real SQLite database running in your browser (via [sql.js](https://sql.js.org),
-WebAssembly), persisted to IndexedDB so it survives reloads and works
-offline. Every change is exported to a CSV built straight from the SQLite
-tables and, if you connect it, mirrored automatically to a file in your own
-Google Drive.
+A small installable web app for tracking a monthly budget, protected by
+Google sign-in plus an app PIN, with your data stored in your own Google Drive.
 
-No server, no backend, no database to host — it's fully static, which is
-why it can run on GitHub Pages.
+- **Sign-in every time.** Opening the app asks you to sign in with Google
+  (always showing Google's account chooser) and then enter a 6-digit PIN.
+  Nothing is shown until both succeed.
+- **Your data, your Drive.** The budget is saved to `budget_data.json`, a file
+  the app creates in your Google Drive, after every change.
+- **Nothing left behind.** While you're signed in, the app works from a real
+  SQLite database in your browser ([sql.js](https://sql.js.org), WebAssembly,
+  saved to IndexedDB). When you sign out — or after 15 minutes without
+  activity — it backs up to Drive and then deletes the data from the device.
+
+No server, no backend, no database to host — it's fully static, so it runs on
+GitHub Pages.
 
 ## What's in this folder
 
 ```
-index.html      – app shell / UI
-styles.css      – styling
-app.js          – UI logic
-db.js           – SQLite (sql.js) + IndexedDB persistence + CSV export/import
-drive.js        – Google Drive backup (OAuth + REST calls)
-sw.js           – service worker (offline caching)
-manifest.json   – PWA manifest
+index.html        – app shell, lock screens and budget screen
+styles.css        – styling
+config.js         – your Google OAuth Client ID (edit this)
+session.js        – sign-in flow: Google → PIN → device data → budget; sign-out and locks
+gate.js           – shows the lock screens and clears the budget from the page
+pin.js            – app PIN: hashing, wrong-attempt lockout, Forgot PIN reset
+sync.js           – backs up to budget_data.json in Drive after every change
+drive.js          – Google sign-in (Google Identity Services) and Drive REST calls
+db.js             – SQLite (sql.js) + IndexedDB storage, JSON export/merge
+app.js            – budget screen: rendering and editing
+sw.js             – service worker (caches the app so it opens offline)
+manifest.json     – PWA manifest
 sql-wasm.js/.wasm – the SQLite WebAssembly engine (self-hosted, no CDN)
-icons/          – app icons
+icons/            – app icons
+specs/            – the spec and implementation plan for sign-in + Drive storage
 ```
 
-## 1. Deploy to GitHub Pages
+## 1. Create a Google Client ID (required, ~5 minutes)
 
-1. Create a new GitHub repo (public or private-with-Pages-enabled) and push
-   everything in this folder to the repo root (or to a `/docs` folder — just
-   keep all files together, the paths inside are all relative).
-2. In the repo: **Settings → Pages → Source**, pick the branch and folder
-   you pushed to, save.
-3. Your app will be live at `https://<your-username>.github.io/<repo-name>/`.
-4. Open it once on your phone and use "Add to Home Screen" (iOS Safari) or
-   the install prompt (Android Chrome) to install it as an app.
+The app can't be used without this. You create your own credentials, free and
+tied to your Google account, so only you control access.
 
-That's it for the app itself — it already works fully offline at this
-point, storing data locally. The Drive backup is optional and needs a
-one-time setup below.
-
-## 2. Set up Google Drive backup (optional, ~5 minutes)
-
-The app never ships with a shared Google API key — you create your own,
-free, tied to your own Google account, so only you control access to your
-Drive.
-
-1. Go to [Google Cloud Console](https://console.cloud.google.com/) and
-   create a new project (or reuse one).
+1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create
+   a project (or reuse one).
 2. **APIs & Services → Library** → search "Google Drive API" → **Enable**.
 3. **APIs & Services → OAuth consent screen**:
-   - User type: External (unless you have a Google Workspace org, then Internal).
-   - Fill in the app name, your email, etc. You can leave it in "Testing"
-     mode — add your own Google account under **Test users** so you can sign in.
+   - User type: External (or Internal for a Google Workspace org).
+   - Fill in the app name and your email. You can leave it in **Testing** mode:
+     add every Google account that should be able to sign in under
+     **Test users**. Nobody else can sign in.
 4. **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
    - Application type: **Web application**.
-   - Authorized JavaScript origins: add your GitHub Pages origin, e.g.
-     `https://<your-username>.github.io` (no trailing slash, no path).
-   - Create → copy the **Client ID** (looks like
+   - **Authorized JavaScript origins** — add exactly these (no trailing slash,
+     no path):
+     - your GitHub Pages origin, e.g. `https://<your-username>.github.io`
+     - `http://localhost:8080` for local development
+   - Create, then copy the **Client ID** (looks like
      `1234567890-abc.apps.googleusercontent.com`).
-5. In the app, tap the ⚙ settings icon, paste the Client ID, **Save**, then
-   **Connect Google Drive** and approve the consent screen.
+5. Put it in [config.js](config.js):
 
-From then on, every edit you make (income, planned/actual amounts, adding
-or deleting a category) triggers an automatic backup ~1.5 seconds later: the
-app regenerates `budget_backup.csv` from the SQLite tables and
-overwrites the same file in your Drive (it finds it by name so it never
-creates duplicates). You'll always see the status dot and last-synced time
-at the bottom of the app.
+   ```js
+   window.BudgetConfig = Object.freeze({
+     googleClientId: '1234567890-abc.apps.googleusercontent.com'
+   });
+   ```
 
-**Scope used:** `drive.file` — the app can only see and edit files it
-created itself. It cannot browse, read, or touch the rest of your Drive.
+**Is it safe to commit the Client ID to a public repo?** Yes. A Client ID is
+public by design — every site with a "Sign in with Google" button sends it to
+visitors' browsers. What protects it is the list of authorized origins: Google
+refuses sign-in from any other site. **Never commit a client secret** — this
+app signs in entirely in the browser and doesn't use one.
 
-**Note on silent refresh:** OAuth access tokens expire after about an hour.
-The app tries to renew silently in the background; if your browser blocks
-third-party sign-in state (e.g. Safari's strict tracking prevention) you may
-occasionally need to tap **Connect Google Drive** again — your data is
-never lost either way, since it's always saved locally first.
+**Scope used:** `drive.file` — the app can only see and change files it created
+itself (`budget_data.json`, `budget_pin.json`). It cannot browse, read, or
+touch the rest of your Drive.
 
-## 3. CSV format
+## 2. Deploy to GitHub Pages
 
-The backup CSV has one row per category per month:
+1. Push everything in this folder to a GitHub repo (the repo root or a `/docs`
+   folder; keep the files together — all paths are relative).
+2. In the repo: **Settings → Pages → Source**, pick the branch and folder, save.
+3. The app will be live at `https://<your-username>.github.io/<repo-name>/`.
+4. Open it on your phone and use "Add to Home Screen" (iOS Safari) or the
+   install prompt (Android Chrome) to install it.
 
+When you change any app file, bump `CACHE_NAME` in [sw.js](sw.js) so installed
+copies pick up the new version.
+
+## Using the app
+
+- **First sign-in:** sign in with Google, then choose a 6-digit PIN (entered
+  twice). The PIN works on all your devices.
+- **Every launch:** Google sign-in, then your PIN. 5 wrong PINs send you back to
+  the Google sign-in screen and block PIN entry on that device for 5 minutes.
+- **Change PIN:** ⚙ settings → **Change PIN** (needs your current PIN).
+- **Forgot PIN:** tap **Forgot PIN?** and sign in with Google again (same
+  account). The budget stays locked for **12 hours**; after that, the next
+  sign-in lets you set a new PIN, and your budget is kept. If you remember your
+  PIN in the meantime, entering it cancels the reset, and the app tells you a
+  reset was requested — useful if it wasn't you.
+- **Sign out:** the **Sign out** button backs up to Drive and then deletes the
+  data from the device. If Drive can't be reached, the data is kept (and hidden)
+  until your next sign-in, and you'll see **Couldn't back up**.
+- **Automatic sign-out:** after 15 minutes without taps, typing or scrolling —
+  including time the app spent in the background.
+- **Offline:** the app still opens, but the budget stays locked until you're
+  back online and signed in. If the connection drops while you're using it, the
+  app locks immediately; changes that hadn't reached Drive yet are kept on the
+  device and uploaded after your next sign-in.
+- **Google session expiry:** Google sign-ins last about an hour. If the app
+  can't renew it quietly (browsers often block this), it locks and asks you to
+  sign in again. Your data is kept.
+- **Several devices on one account** work together: before every backup the
+  app merges in the Drive copy, and the newest change to each month and each
+  category wins — including deletes and renames.
+- **Several Google accounts on one device:** each sees only their own budget.
+  If someone else's leftover data is on the device, it is deleted, unseen, when
+  you sign in.
+
+## Upgrading from the version without sign-in
+
+On your first sign-in after updating, if the device still has your budget, the
+app asks: **Keep it for you@example.com, or discard it?**
+
+- **Keep** combines it with that account's `budget_data.json` — or, if there
+  isn't one yet, with your old `budget_backup.csv` backup if it's in Drive — and
+  uploads the result as `budget_data.json`.
+- **Discard** (after a second confirmation) deletes it from the device and loads
+  your data from Drive.
+
+The old `budget_backup.csv` in Drive is left untouched; delete it yourself when
+you no longer need it. The manual CSV export/import buttons have been removed.
+
+## Files in your Google Drive
+
+**`budget_data.json`** — the budget:
+
+```json
+{
+  "schemaVersion": 1,
+  "exportedAt": 1766140800000,
+  "months": [
+    {
+      "yearMonth": "2026-12",
+      "income": 20000,
+      "updated": 1766140800000,
+      "categories": [
+        { "uid": "3f2b9c1e-…", "name": "Rent", "planned": 7000, "actual": 7000,
+          "sortOrder": 0, "updated": 1766140800000 },
+        { "uid": "a91d0e57-…", "name": "Gym", "planned": 0, "actual": 0,
+          "sortOrder": 1, "updated": 1766141000000, "deleted": true }
+      ]
+    }
+  ]
+}
 ```
-year_month,income,category,planned,actual
-2026-08,20000,Housing (rent / room-share),6000,0
-2026-08,20000,Transport,2000,0
-...
-```
 
-You can open this directly in Excel/Sheets, or re-import it with the
-**Import CSV** button in the app (matching months are replaced, so re-importing
-your own backup is safe).
+Each category has a permanent `uid`. Deleted categories stay as records with
+`"deleted": true`, so a delete syncs to your other devices instead of coming
+back. If the file can't be read, or was written by a newer version of the app,
+the app shows an error and never overwrites it.
+
+**`budget_pin.json`** — a salted hash of your PIN (PBKDF2-SHA-256), never the
+PIN itself. While a Forgot PIN reset is pending it also has `resetRequestedAt`.
+**Deleting this file resets your PIN** (without the 12-hour wait): the next
+sign-in asks you to choose a new one. Your budget is not affected.
+
+## Known limits
+
+- **The PIN protects the app, not your Google account.** Anyone who can use the
+  device's signed-in Google session could open drive.google.com and download
+  `budget_data.json`, or delete `budget_pin.json` to skip the 12-hour wait. On a
+  shared device, sign out of Google in that browser, or use a private window or
+  a separate browser profile.
+- **While signed in, data on the device is not encrypted** (it's in the
+  browser's IndexedDB). If the app is closed without signing out, it stays there
+  — hidden by the app — until the next sign-in.
+- **The 12-hour wait only delays a determined person** who keeps the device and
+  its Google session that long without you entering your PIN.
+- **The wrong-PIN counter is kept on the device**, so clearing the site's data
+  resets it.
+- **Merges trust each device's clock.** A device with a badly wrong clock can
+  win or lose merges it shouldn't.
 
 ## Local development
 
-Because the app uses a service worker and WebAssembly, some browsers won't
-run it correctly from a plain `file://` URL. Serve it locally instead:
+Because the app uses a service worker and WebAssembly, serve it rather than
+opening `index.html` as a file:
 
 ```
 python3 -m http.server 8080
 ```
 
-then open `http://localhost:8080`.
+then open `http://localhost:8080` (it must be listed under Authorized JavaScript
+origins for sign-in to work). There is no build step and no test suite; the
+spec in `specs/` lists the acceptance criteria to check by hand.

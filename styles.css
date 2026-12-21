@@ -395,3 +395,150 @@ footer p {
 @media (max-width: 560px) {
   #app { padding-left: 16px; padding-right: 16px; }
 }
+
+/* ---------- Masthead account controls ---------- */
+.masthead-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.account-email {
+  font-size: 13px;
+  color: var(--text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+@media (max-width: 560px) {
+  .account-email { display: none; }
+}
+
+/* ---------- Notice (PIN reset warning) ---------- */
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--alert-soft);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 10px 14px 10px 18px;
+  margin-bottom: 18px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.notice[hidden] { display: none; }
+.notice p { margin: 0; }
+
+/* ---------- Lock screens ---------- */
+body.locked #app { display: none; }
+
+.gate {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 24px);
+}
+.gate.hidden { display: none; }
+.gate-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  width: 100%;
+  max-width: 380px;
+  padding: 28px 24px 24px;
+}
+.gate-brand {
+  margin: 0 0 20px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-soft);
+}
+.gate-panel { display: none; }
+.gate-panel.active { display: block; }
+.gate-panel h2 {
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin: 0 0 8px;
+}
+.gate-panel h2:focus { outline: none; }
+.gate-text, .gate-account {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-soft);
+  margin: 0 0 16px;
+}
+.gate-text strong, .gate-account span { color: var(--text); font-weight: 600; }
+.gate-account { margin-bottom: 8px; }
+.gate-notice {
+  font-size: 13.5px;
+  line-height: 1.5;
+  background: var(--alert-soft);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 8px 0 16px;
+}
+.gate-notice[hidden] { display: none; }
+.gate-error {
+  font-size: 13.5px;
+  color: var(--alert);
+  font-weight: 600;
+  margin: 0 0 12px;
+  min-height: 0;
+}
+.gate-error:empty { display: none; }
+.gate-form label, #changePinForm label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-soft);
+  margin: 12px 0 6px;
+}
+.pin-input {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 22px;
+  letter-spacing: 0.5em;
+  text-align: center;
+  margin-bottom: 12px;
+}
+.pin-input:focus { outline: none; border-color: var(--text); }
+.pin-input:disabled { background: var(--bg); color: var(--text-soft); }
+.gate-wide { width: 100%; padding: 12px 16px; margin-top: 4px; }
+.primary-btn:disabled { background: var(--line-strong); cursor: not-allowed; }
+.gate-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gate-actions > button { flex: 1; justify-content: center; }
+#forgotPinBtn { display: block; margin: 12px auto 0; }
+
+.spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--text);
+  margin: 8px auto 14px;
+  animation: spin 0.8s linear infinite;
+}
+.gate-panel[data-screen="working"] .gate-text { text-align: center; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 2.4s; }
+}

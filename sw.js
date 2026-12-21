@@ -1,14 +1,20 @@
-// sw.js — caches the app shell so the ledger works offline.
-// Network requests to Google (auth/backup) are always passed through live.
+// sw.js — caches the app shell so the app opens offline. The budget itself
+// stays locked until an online Google sign-in + PIN (see session.js).
+// Requests to Google (sign-in, Drive) are always passed through live.
 
-const CACHE_NAME = 'budget-ledger-v2';
+const CACHE_NAME = 'budget-ledger-v4';
 const SHELL_FILES = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './sync.js',
+  './session.js',
   './db.js',
+  './config.js',
   './drive.js',
+  './pin.js',
+  './gate.js',
   './manifest.json',
   './sql-wasm.js',
   './sql-wasm.wasm',

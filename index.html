@@ -10,14 +10,116 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png" />
 <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body class="locked">
+
+<!-- Lock screens. While one is shown, the budget (#app) is hidden and emptied. -->
+<div id="gate" class="gate">
+  <div class="gate-card">
+    <p class="gate-brand">Budget Ledger</p>
+
+    <section class="gate-panel active" data-screen="working" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="gate-text" id="gateWorkingText">Loading…</p>
+    </section>
+
+    <section class="gate-panel" data-screen="offline">
+      <h2 tabindex="-1">You're offline</h2>
+      <p class="gate-text">Connect to the internet to sign in. Your budget stays locked until you do.</p>
+    </section>
+
+    <section class="gate-panel" data-screen="signIn">
+      <h2 tabindex="-1">Sign in</h2>
+      <p class="gate-text">Use your Google account to open your budget.</p>
+      <p class="gate-error" id="signInError" role="alert"></p>
+      <button id="gateSignInBtn" class="primary-btn gate-wide">Sign in with Google</button>
+    </section>
+
+    <section class="gate-panel" data-screen="setPin">
+      <h2 tabindex="-1">Choose a PIN</h2>
+      <p class="gate-account">Signed in as <span data-field="email"></span></p>
+      <p class="gate-text">Pick 6 digits. You'll enter this PIN every time you open the app.</p>
+      <form id="setPinForm" class="gate-form" novalidate>
+        <label for="setPinInput">New PIN</label>
+        <input id="setPinInput" class="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" />
+        <label for="setPinConfirm">Enter it again</label>
+        <input id="setPinConfirm" class="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" />
+        <p class="gate-error" id="setPinError" role="alert"></p>
+        <button type="submit" class="primary-btn gate-wide">Set PIN</button>
+      </form>
+    </section>
+
+    <section class="gate-panel" data-screen="enterPin">
+      <h2 tabindex="-1">Enter your PIN</h2>
+      <p class="gate-account">Signed in as <span data-field="email"></span></p>
+      <p class="gate-notice" id="pinResetNotice" hidden>
+        PIN reset requested. You can set a new PIN after <strong id="pinResetUntil"></strong>.
+        Entering your PIN cancels the reset.
+      </p>
+      <form id="enterPinForm" class="gate-form" novalidate>
+        <label for="enterPinInput">PIN</label>
+        <input id="enterPinInput" class="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" />
+        <p class="gate-error" id="enterPinError" role="alert"></p>
+        <button type="submit" id="enterPinBtn" class="primary-btn gate-wide">Unlock</button>
+      </form>
+      <button id="forgotPinBtn" class="link-btn">Forgot PIN?</button>
+    </section>
+
+    <section class="gate-panel" data-screen="keepOrDiscard">
+      <h2 tabindex="-1">Budget data found on this device</h2>
+      <p class="gate-text">
+        Keep it for <strong data-field="email"></strong>, or discard it?
+        Kept data is combined with anything already in that account's Google Drive.
+      </p>
+      <div class="gate-actions">
+        <button id="keepDataBtn" class="primary-btn">Keep it</button>
+        <button id="discardDataBtn" class="ghost-btn">Discard</button>
+      </div>
+    </section>
+
+    <section class="gate-panel" data-screen="confirmDiscard">
+      <h2 tabindex="-1">Discard this data?</h2>
+      <p class="gate-text">
+        This permanently deletes the budget data on this device. Anything already in
+        your Google Drive isn't affected.
+      </p>
+      <div class="gate-actions">
+        <button id="confirmDiscardBtn" class="primary-btn">Delete it</button>
+        <button id="cancelDiscardBtn" class="ghost-btn">Go back</button>
+      </div>
+    </section>
+
+    <section class="gate-panel" data-screen="backupFailed">
+      <h2 tabindex="-1">Couldn't back up</h2>
+      <p class="gate-text">
+        Your latest changes didn't reach Google Drive, so your data is kept on this
+        device until you next sign in.
+      </p>
+      <button id="backupFailedSignInBtn" class="primary-btn gate-wide">Sign in again</button>
+    </section>
+
+    <section class="gate-panel" data-screen="error">
+      <h2 tabindex="-1">Your budget couldn't be opened</h2>
+      <p class="gate-text" id="gateErrorText"></p>
+      <button id="gateErrorRetryBtn" class="primary-btn gate-wide">Try again</button>
+    </section>
+  </div>
+</div>
 
 <div id="app">
 
   <header class="masthead">
     <h1>Budget Ledger</h1>
-    <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Open settings">⚙</button>
+    <div class="masthead-actions">
+      <span id="accountEmail" class="account-email"></span>
+      <button id="signOutBtn" class="ghost-btn" hidden>Sign out</button>
+      <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Open settings">⚙</button>
+    </div>
   </header>
+
+  <div id="resetWarning" class="notice" role="alert" hidden>
+    <p>Someone requested a PIN reset for this account at <strong id="resetWarningTime"></strong>. It has been cancelled.</p>
+    <button id="dismissResetWarningBtn" class="link-btn">Dismiss</button>
+  </div>
 
   <main>
     <section class="month-bar">
@@ -78,21 +180,13 @@
     <section class="backup-strip">
       <div class="backup-status">
         <span id="backupDot" class="dot dot-off"></span>
-        <span id="backupStatusText">Drive backup not connected</span>
-      </div>
-      <div class="backup-actions">
-        <button id="downloadCsvBtn" class="ghost-btn">Download CSV</button>
-        <label class="ghost-btn file-label">
-          Import CSV
-          <input type="file" id="importCsvInput" accept=".csv" hidden />
-        </label>
-        <button id="connectDriveBtn" class="primary-btn">Sign in with Google</button>
+        <span id="backupStatusText">Not backed up yet</span>
       </div>
     </section>
   </main>
 
   <footer>
-    <p>Data stays on this device; optionally mirrored to a CSV in your Google Drive.</p>
+    <p>Your budget is backed up to your own Google Drive.</p>
   </footer>
 </div>
 
@@ -100,18 +194,33 @@
   <div class="modal-card">
     <h2>Settings</h2>
     <p class="modal-help">
-      To back up automatically to Google Drive, this app needs a Google OAuth Client ID
-      that you create yourself (free) in Google Cloud Console. See the included README for
-      the exact steps. Nothing is sent anywhere until you paste a Client ID here and click Connect.
+      Your budget is backed up after every change to budget_data.json, a file this
+      app creates in your own Google Drive.
     </p>
-    <label for="clientIdInput">Google OAuth Client ID</label>
-    <input type="text" id="clientIdInput" placeholder="xxxxxxxxxxxx.apps.googleusercontent.com" />
     <div class="modal-actions">
-      <button id="saveClientIdBtn" class="primary-btn">Save</button>
-      <button id="disconnectDriveBtn" class="ghost-btn">Disconnect Drive</button>
+      <button id="changePinBtn" class="ghost-btn" hidden>Change PIN</button>
       <button id="closeSettingsBtn" class="link-btn">Close</button>
     </div>
     <p class="modal-note" id="lastSyncNote"></p>
+  </div>
+</div>
+
+<div id="changePinModal" class="modal hidden">
+  <div class="modal-card">
+    <h2>Change PIN</h2>
+    <form id="changePinForm" novalidate>
+      <label for="currentPinInput">Current PIN</label>
+      <input id="currentPinInput" class="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" />
+      <label for="newPinInput">New PIN</label>
+      <input id="newPinInput" class="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" />
+      <label for="newPinConfirm">Enter the new PIN again</label>
+      <input id="newPinConfirm" class="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" />
+      <p class="gate-error" id="changePinError" role="alert"></p>
+      <div class="modal-actions">
+        <button type="submit" class="primary-btn">Save PIN</button>
+        <button type="button" id="cancelChangePinBtn" class="link-btn">Cancel</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -120,7 +229,12 @@
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="sql-wasm.js"></script>
 <script src="db.js"></script>
+<script src="config.js"></script>
 <script src="drive.js"></script>
+<script src="pin.js"></script>
+<script src="gate.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
+<script src="session.js"></script>
 </body>
 </html>

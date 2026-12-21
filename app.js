@@ -1,10 +1,12 @@
-// app.js — UI wiring for the Budget Ledger PWA.
+// app.js — the budget screen: rendering and editing. It runs only after the
+// session controller (session.js) has unlocked the app; backups go through
+// sync.js after every change.
 
 let state = {
   monthId: null,
   yearMonth: null
 };
-let backupTimer = null;
+let wired = false;
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -56,6 +58,17 @@ async function loadMonth(monthId) {
   await refreshMonthSelector();
 }
 
+// Opens a month, creating it (with the default categories) if needed. A new
+// month is a change: it is saved and backed up.
+async function openMonth(yearMonth) {
+  const m = window.BudgetDB.getOrCreateMonth(yearMonth);
+  if (m.created) {
+    await window.BudgetDB.save();
+    window.Sync.schedule();
+  }
+  await loadMonth(m.id);
+}
+
 function renderCategories(categories) {
   const body = $('#ledgerBody');
   body.innerHTML = '';
@@ -95,87 +108,10 @@ function recalcSummary(income, categories) {
   $('#savingsRate').textContent = (savingsRate * 100).toFixed(1) + '%';
 }
 
-async function currentCategoriesAndIncome() {
+function afterDataChange() {
   const { month, categories } = window.BudgetDB.getMonthData(state.monthId);
-  return { income: month.income, categories };
-}
-
-async function afterDataChange() {
-  const { income, categories } = await currentCategoriesAndIncome();
-  recalcSummary(income, categories);
-  scheduleAutoBackup();
-}
-
-function scheduleAutoBackup() {
-  clearTimeout(backupTimer);
-  backupTimer = setTimeout(runAutoBackup, 1500);
-}
-
-async function runAutoBackup() {
-  if (!window.DriveBackup.isConfigured()) {
-    setBackupStatus('off', 'Drive backup not connected');
-    return;
-  }
-  try {
-    setBackupStatus('syncing', 'Backing up…');
-    const csv = window.BudgetDB.exportAllAsCsv();
-    await window.DriveBackup.backupCsv(csv);
-    setBackupStatus('on', 'Synced ' + new Date().toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' }));
-  } catch (err) {
-    console.error(err);
-    setBackupStatus('error', 'Drive sync failed — tap Connect to reconnect');
-  }
-}
-
-// Full two-way sync: pull the remote CSV, merge it into the local database
-// (last-write-wins per row), re-render, then push the merged result back so
-// both sides converge. Safe to call repeatedly.
-async function syncWithDrive({ announce = false } = {}) {
-  if (!window.DriveBackup.isConfigured()) return;
-  try {
-    setBackupStatus('syncing', 'Syncing with Drive…');
-    let mergeMsg = '';
-    const remote = await window.DriveBackup.downloadCsv();
-    if (remote) {
-      const stats = await window.BudgetDB.mergeRemoteCsv(remote);
-      await loadMonth(state.monthId);
-      mergeMsg = formatMergeStats(stats);
-    }
-    const csv = window.BudgetDB.exportAllAsCsv();
-    await window.DriveBackup.backupCsv(csv);
-    setBackupStatus('on', 'Synced ' + new Date().toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' }));
-    if (announce) showToast(mergeMsg || 'Up to date — nothing to merge');
-  } catch (err) {
-    console.error(err);
-    setBackupStatus('error', 'Drive sync failed — tap Connect to reconnect');
-    if (announce) showToast('Drive sync failed');
-  }
-}
-
-function formatMergeStats({ monthsAdded, categoriesAdded, cellsUpdated }) {
-  const parts = [];
-  if (monthsAdded) parts.push(`+${monthsAdded} month${monthsAdded === 1 ? '' : 's'}`);
-  if (categoriesAdded) parts.push(`+${categoriesAdded} categor${categoriesAdded === 1 ? 'y' : 'ies'}`);
-  if (cellsUpdated) parts.push(`${cellsUpdated} update${cellsUpdated === 1 ? '' : 's'}`);
-  return parts.length ? 'Merged from Drive: ' + parts.join(', ') : '';
-}
-
-function setBackupStatus(kind, text) {
-  const dot = $('#backupDot');
-  dot.className = 'dot ' + (kind === 'on' ? 'dot-on' : kind === 'error' ? 'dot-error' : kind === 'syncing' ? 'dot-on' : 'dot-off');
-  $('#backupStatusText').textContent = text;
-}
-
-function refreshBackupUiIdle() {
-  if (!window.DriveBackup.isConfigured()) {
-    setBackupStatus('off', 'Drive backup not connected');
-  } else {
-    const last = window.DriveBackup.lastSync();
-    setBackupStatus(
-      window.DriveBackup.isConnected() ? 'on' : 'off',
-      last ? 'Last synced ' + new Date(last).toLocaleString('en-ZA') : 'Connected — will sync on next change'
-    );
-  }
+  recalcSummary(month.income, categories);
+  window.Sync.schedule();
 }
 
 // ---------------- Event wiring ----------------
@@ -219,103 +155,62 @@ function wireEvents() {
 
   $('#monthSelect').addEventListener('change', (e) => loadMonth(Number(e.target.value)));
 
-  $('#prevMonth').addEventListener('click', () => switchByDelta(-1));
-  $('#nextMonth').addEventListener('click', () => switchByDelta(1));
-
-  $('#newMonthBtn').addEventListener('click', () => {
-    const next = shiftYearMonth(state.yearMonth, 1);
-    const m = window.BudgetDB.getOrCreateMonth(next);
-    loadMonth(m.id);
-  });
-
-  $('#downloadCsvBtn').addEventListener('click', () => {
-    const csv = window.BudgetDB.exportAllAsCsv();
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'budget_backup.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  });
-
-  $('#importCsvInput').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const text = await file.text();
-    await window.BudgetDB.importCsv(text);
-    showToast('CSV imported');
-    await loadMonth(state.monthId);
-    e.target.value = '';
-  });
+  $('#prevMonth').addEventListener('click', () => openMonth(shiftYearMonth(state.yearMonth, -1)));
+  $('#nextMonth').addEventListener('click', () => openMonth(shiftYearMonth(state.yearMonth, 1)));
+  $('#newMonthBtn').addEventListener('click', () => openMonth(shiftYearMonth(state.yearMonth, 1)));
 
   $('#settingsBtn').addEventListener('click', () => {
-    $('#clientIdInput').value = window.DriveBackup.getClientId();
     const last = window.DriveBackup.lastSync();
-    $('#lastSyncNote').textContent = last ? 'Last synced: ' + new Date(last).toLocaleString('en-ZA') : 'Never synced yet.';
+    $('#lastSyncNote').textContent = last ? 'Last backed up: ' + new Date(last).toLocaleString('en-ZA') : 'Not backed up yet.';
     $('#settingsModal').classList.remove('hidden');
   });
   $('#closeSettingsBtn').addEventListener('click', () => $('#settingsModal').classList.add('hidden'));
-
-  $('#saveClientIdBtn').addEventListener('click', () => {
-    window.DriveBackup.setClientId($('#clientIdInput').value);
-    showToast('Client ID saved');
-    refreshBackupUiIdle();
-  });
-
-  $('#disconnectDriveBtn').addEventListener('click', () => {
-    window.DriveBackup.disconnect();
-    refreshBackupUiIdle();
-    showToast('Disconnected from Drive');
-  });
-
-  $('#connectDriveBtn').addEventListener('click', async () => {
-    if (!window.DriveBackup.isConfigured()) {
-      $('#clientIdInput').value = '';
-      $('#settingsModal').classList.remove('hidden');
-      showToast('Add your Google Client ID first');
-      return;
-    }
-    try {
-      await window.DriveBackup.connect();
-      showToast('Signed in with Google');
-      await syncWithDrive({ announce: true });
-    } catch (err) {
-      console.error(err);
-      showToast('Could not connect to Drive');
-    }
-  });
 }
 
-async function switchByDelta(delta) {
-  const target = shiftYearMonth(state.yearMonth, delta);
-  const m = window.BudgetDB.getOrCreateMonth(target);
-  await loadMonth(m.id);
-}
+// ---------------- Called by the session controller ----------------
 
-// ---------------- Boot ----------------
-
-async function boot() {
-  await window.BudgetDB.initDb();
-  const ym = window.BudgetDB.currentYearMonth();
-  const month = window.BudgetDB.getOrCreateMonth(ym);
-  wireEvents();
-  await loadMonth(month.id);
-  refreshBackupUiIdle();
-
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW registration failed', e));
+// Shows the budget, opening the current month (created if needed).
+async function start() {
+  if (!wired) {
+    wireEvents();
+    wired = true;
   }
-
-  // Background sync on load: silently re-auth, pull remote changes, merge,
-  // push back. Quietly skipped when the Google session has expired.
-  if (window.DriveBackup.isConfigured()) {
-    const reconnected = await window.DriveBackup.trySilentConnect();
-    if (reconnected) {
-      refreshBackupUiIdle();
-      await syncWithDrive();
-    }
-  }
+  await openMonth(window.BudgetDB.currentYearMonth());
 }
 
-boot();
+// True while the user is typing in one of the budget's fields.
+function isEditing() {
+  const el = document.activeElement;
+  return !!el && el.tagName === 'INPUT' && $('#app').contains(el);
+}
+
+// Re-renders after data changed underneath the screen (a merge from Drive).
+// Keeps the month on screen if it still exists; local ids survive merges.
+// While the user is typing, waits until they leave the field, so a merge
+// never replaces what they're in the middle of entering.
+async function rerender() {
+  if (window.Gate.isLocked() || !window.BudgetDB.isOpen() || state.yearMonth === null) return;
+  if (isEditing()) {
+    pendingRerender = true;
+    return;
+  }
+  pendingRerender = false;
+  const m = window.BudgetDB.findMonth(state.yearMonth);
+  if (m) await loadMonth(m.id);
+  else await start();
+}
+
+let pendingRerender = false;
+document.addEventListener('focusout', () => {
+  // focusout fires before focus moves on; check once it has.
+  setTimeout(() => {
+    if (pendingRerender && !isEditing()) rerender();
+  }, 0);
+});
+
+function reset() {
+  state = { monthId: null, yearMonth: null };
+  pendingRerender = false;
+}
+
+window.App = { start, rerender, reset, showToast };
