@@ -237,6 +237,24 @@ main {
   -webkit-appearance: none;
 }
 #incomeInput:focus { color: var(--accent); }
+.income-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.income-head label { margin-bottom: 0; }
+.income-head .link-btn { padding: 0 2px; font-size: 13px; }
+.income-mask {
+  display: none;
+  font-family: var(--mono);
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  color: var(--text-soft);
+}
+.income-card.masked .income-mask { display: inline; }
+.income-card.masked #incomeInput { display: none; }
 
 input[type="number"]::-webkit-outer-spin-button,
 input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }

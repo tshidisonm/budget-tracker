@@ -117,6 +117,12 @@ function afterDataChange() {
 // ---------------- Event wiring ----------------
 
 function wireEvents() {
+  $('#incomeToggle').addEventListener('click', () => {
+    const hidden = !document.querySelector('.income-card').classList.contains('masked');
+    setIncomeHidden(hidden);
+    if (!hidden) $('#incomeInput').focus();
+  });
+
   $('#incomeInput').addEventListener('change', async (e) => {
     await window.BudgetDB.updateIncome(state.monthId, parseFloat(e.target.value) || 0);
     afterDataChange();
@@ -211,6 +217,18 @@ document.addEventListener('focusout', () => {
 function reset() {
   state = { monthId: null, yearMonth: null };
   pendingRerender = false;
+  setIncomeHidden(true);
+}
+
+// Take-home income starts hidden; the Show button reveals it until the app
+// locks or reloads.
+function setIncomeHidden(hidden) {
+  const card = document.querySelector('.income-card');
+  const btn = $('#incomeToggle');
+  if (!card || !btn) return;
+  card.classList.toggle('masked', hidden);
+  btn.textContent = hidden ? 'Show' : 'Hide';
+  btn.setAttribute('aria-pressed', String(!hidden));
 }
 
 window.App = { start, rerender, reset, showToast };

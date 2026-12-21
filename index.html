@@ -148,10 +148,14 @@
       </section>
 
       <aside class="side">
-        <section class="income-card">
-          <label for="incomeInput">Monthly take-home income</label>
+        <section class="income-card masked">
+          <div class="income-head">
+            <label for="incomeInput">Monthly take-home income</label>
+            <button id="incomeToggle" class="link-btn" type="button" aria-pressed="false" aria-controls="incomeInput">Show</button>
+          </div>
           <div class="income-row">
             <span class="currency">R</span>
+            <span class="income-mask" aria-label="Income hidden">••••••</span>
             <input type="number" id="incomeInput" inputmode="decimal" step="1" />
           </div>
         </section>

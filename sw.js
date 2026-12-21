@@ -2,7 +2,7 @@
 // stays locked until an online Google sign-in + PIN (see session.js).
 // Requests to Google (sign-in, Drive) are always passed through live.
 
-const CACHE_NAME = 'budget-ledger-v5';
+const CACHE_NAME = 'budget-ledger-v6';
 const SHELL_FILES = [
   './',
   './index.html',
