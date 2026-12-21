@@ -180,6 +180,15 @@ button.group-head:hover .group-name { color: var(--text); }
 }
 .group-total { font-family: var(--mono); font-size: 13px; font-weight: 600; }
 .items { list-style: none; margin: 0; padding: 0; }
+.group-note {
+  margin: 0;
+  padding: 8px 4px 2px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-soft);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 .group-empty { padding: 12px 4px; font-size: 13px; color: var(--text-soft); }
 
 .item {
@@ -584,7 +593,22 @@ footer p {
 #itemForm input[type="text"], #groupForm input[type="text"] { font-family: var(--font); font-size: 15px; }
 #itemNameInput[readonly] { background: var(--bg); color: var(--text-soft); }
 .field-note { font-size: 12px; color: var(--text-soft); margin: 6px 0 0; }
-.field-note[hidden], #newGroupField[hidden] { display: none; }
+.field-note[hidden], #newGroupField[hidden], #groupNameField[hidden],
+#groupModal button[hidden] { display: none; }
+#groupNoteInput {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 76px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.4;
+  resize: vertical;
+}
+#groupNoteCount { text-align: right; }
+#groupNoteCount.over { color: var(--text); font-weight: 650; }
 .ghost-btn:disabled { opacity: 0.4; cursor: default; }
 #remaining.prompt { font-family: var(--font); font-size: 13px; font-weight: 600; color: var(--text-soft); }
 

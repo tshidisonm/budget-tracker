@@ -54,11 +54,11 @@ function shiftYearMonth(yearMonth, delta) {
 }
 
 async function loadMonth(monthId) {
-  const { month, categories } = window.BudgetDB.getMonthData(monthId);
+  const { month, categories, notes } = window.BudgetDB.getMonthData(monthId);
   state.monthId = month.id;
   state.yearMonth = month.year_month;
   $('#incomeInput').value = month.income;
-  renderItems(categories);
+  renderItems(categories, notes);
   recalcSummary(month.income, categories);
   window.DebtsView.render();
   await refreshMonthSelector();
@@ -115,8 +115,9 @@ function renderRow(c) {
 }
 
 // Groups in their order, then Other. The Other heading is shown only when
-// there are other groups, so a budget without groups is a plain list.
-function renderItems(categories) {
+// there are other groups, so a budget without groups is a plain list. Each
+// heading shows its comment for the month (specs/group-comments.md) beneath it.
+function renderItems(categories, notes = {}) {
   const body = $('#ledgerBody');
   body.innerHTML = '';
   const groups = window.BudgetDB.listGroups();
@@ -130,14 +131,16 @@ function renderItems(categories) {
     const wrap = el('section', 'group');
     if (sections.length > 1 || sec.uid) {
       const subtotal = sec.items.reduce((s, c) => s + Number(c.planned), 0);
-      const head = el(sec.uid ? 'button' : 'div', 'group-head');
-      if (sec.uid) {
-        head.type = 'button';
-        head.dataset.group = sec.uid;
-        head.setAttribute('aria-label', `${sec.name} group, ${fmtR(subtotal)}. Edit group`);
-      }
+      const head = el('button', 'group-head');
+      head.type = 'button';
+      head.dataset.group = sec.uid || '';
+      head.setAttribute('aria-label', sec.uid
+        ? `${sec.name} group, ${fmtR(subtotal)}. Edit group`
+        : `Other, ${fmtR(subtotal)}. Edit comment`);
       head.append(el('span', 'group-name', sec.name), el('span', 'group-total', fmtR(subtotal)));
       wrap.appendChild(head);
+      const note = notes[sec.uid || ''];
+      if (note) wrap.appendChild(el('p', 'group-note', note));
     }
     const ul = el('ul', 'items');
     sec.items.forEach((c) => ul.appendChild(renderRow(c)));

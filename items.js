@@ -1,5 +1,6 @@
 // items.js — the item edit sheet and the group sheet
-// (specs/budget-screen-refactor.md, "Edit sheet" and "Groups"). Data lives in
+// (specs/budget-screen-refactor.md, "Edit sheet" and "Groups"; the group's
+// comment for the month is specs/group-comments.md). Data lives in
 // db.js; app.js opens these sheets and re-renders the month when they report
 // a change.
 
@@ -9,7 +10,7 @@
 
   let hooks = { changed: async () => {}, monthId: () => null, findItem: () => null, closed: () => {} };
   let editingItem = null; // id of the item in the sheet; null when adding
-  let editingGroup = null; // uid of the group in the group sheet
+  let editingGroup = null; // uid of the group in the group sheet; '' for Other
 
   const fmtR = (n) => window.App.fmtR(n);
 
@@ -119,18 +120,44 @@
 
   // ---- Group sheet ----------------------------------------------------------
 
+  function noteOf(uid) {
+    const monthId = hooks.monthId();
+    if (monthId === null) return '';
+    return window.BudgetDB.getMonthData(monthId).notes[uid] || '';
+  }
+
+  function updateNoteCount() {
+    const len = $('#groupNoteInput').value.trim().length;
+    const max = window.BudgetDB.NOTE_MAX;
+    const el = $('#groupNoteCount');
+    el.textContent = `${len} / ${max}`;
+    el.classList.toggle('over', len > max);
+  }
+
+  // uid: one of your groups, or '' for Other (which only has a comment).
   function openGroup(uid) {
-    const groups = window.BudgetDB.listGroups();
-    const i = groups.findIndex((g) => g.uid === uid);
-    if (i < 0) return;
+    const isOther = uid === '';
+    let i = -1;
+    let groups = [];
+    if (!isOther) {
+      groups = window.BudgetDB.listGroups();
+      i = groups.findIndex((g) => g.uid === uid);
+      if (i < 0) return;
+      $('#groupNameInput').value = groups[i].name;
+      $('#moveGroupUpBtn').disabled = i === 0;
+      $('#moveGroupDownBtn').disabled = i === groups.length - 1;
+    }
     editingGroup = uid;
-    $('#groupNameInput').value = groups[i].name;
+    $('#groupModalTitle').textContent = isOther ? 'Other' : 'Edit group';
+    $('#groupNoteLabel').textContent = `Comment for ${monthName()}`;
+    $('#groupNoteInput').value = noteOf(uid);
+    updateNoteCount();
+    ['#groupNameField', '#moveGroupUpBtn', '#moveGroupDownBtn', '#deleteGroupBtn']
+      .forEach((sel) => { $(sel).hidden = isOther; });
     $('#groupError').textContent = '';
-    $('#moveGroupUpBtn').disabled = i === 0;
-    $('#moveGroupDownBtn').disabled = i === groups.length - 1;
     $('#deleteGroupConfirm').hidden = true;
     $('#groupModal').classList.remove('hidden');
-    $('#groupNameInput').focus();
+    (isOther ? $('#groupNoteInput') : $('#groupNameInput')).focus();
   }
 
   function closeGroup() {
@@ -141,12 +168,22 @@
 
   async function saveGroup(e) {
     e.preventDefault();
+    if (editingGroup === null) return closeGroup();
+    const error = (msg) => { $('#groupError').textContent = msg; };
+    const isOther = editingGroup === '';
     const name = $('#groupNameInput').value.trim();
-    if (!name) {
-      $('#groupError').textContent = 'Give the group a name.';
-      return;
+    if (!isOther && !name) return error('Give the group a name.');
+    const note = $('#groupNoteInput').value.trim();
+    const max = window.BudgetDB.NOTE_MAX;
+    if (note.length > max) return error(`Keep the comment to ${max} characters or fewer (it has ${note.length}).`);
+    if (!isOther && !window.BudgetDB.listGroups().some((g) => g.uid === editingGroup)) {
+      window.App.showToast('That group was deleted on another device.');
+      closeGroup();
+      return hooks.changed();
     }
-    if (editingGroup) await window.BudgetDB.renameGroup(editingGroup, name);
+    if (!isOther) await window.BudgetDB.renameGroup(editingGroup, name);
+    const monthId = hooks.monthId();
+    if (monthId !== null) await window.BudgetDB.setGroupNote(monthId, editingGroup || null, note);
     closeGroup();
     await hooks.changed();
   }
@@ -184,6 +221,7 @@
 
     $('#groupForm').addEventListener('submit', saveGroup);
     $('#cancelGroupBtn').addEventListener('click', closeGroup);
+    $('#groupNoteInput').addEventListener('input', updateNoteCount);
     $('#moveGroupUpBtn').addEventListener('click', () => moveGroup(-1));
     $('#moveGroupDownBtn').addEventListener('click', () => moveGroup(1));
     $('#deleteGroupBtn').addEventListener('click', () => {

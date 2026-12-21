@@ -257,6 +257,8 @@ Applies when the device has local data with **no owner tag** (created before thi
 - Version 3 adds `groups` and the category fields `groupUid`, `paid` and
   `actualBeforePaid` (see `specs/budget-screen-refactor.md`). Versions 1 and 2
   are still read.
+- Version 4 adds each month's `notes`, the group comments (see
+  `specs/group-comments.md`). Versions 1–3 are still read.
 
 ### SQLite changes
 - `categories` gains `uid TEXT` (unique, required) and `deleted INTEGER NOT NULL

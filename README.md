@@ -29,7 +29,7 @@ sync.js           – backs up to budget_data.json in Drive after every change
 drive.js          – Google sign-in (Google Identity Services) and Drive REST calls
 db.js             – SQLite (sql.js) + IndexedDB storage, JSON export/merge
 app.js            – budget screen: grouped item list, Paid, months, Budget / Debts switch
-items.js          – the item edit sheet and the group sheet
+items.js          – the item edit sheet and the group sheet (with its comment)
 debts.js          – Debts tab and the add/edit debt form
 sw.js             – service worker (caches the app so it opens offline)
 manifest.json     – PWA manifest
@@ -122,6 +122,10 @@ copies pick up the new version.
   example "Fixed bills" or "Car"). Each group gets a heading with its subtotal.
   Tap a heading to rename, move or delete the group. Items without a group are
   under **Other**.
+- **Comments:** tap a group's heading (Other too) and type in **Comment for
+  <month>** to leave a note for that month, such as "Rent went up by R500". It
+  shows under the heading. Each month has its own comments, and new months
+  start without any. Empty the box to remove one. See `specs/group-comments.md`.
 - **New months** copy the month before: same items, Planned amounts, groups
   and income, with nothing paid yet. Use **›** to go to (or create) the next
   month.
@@ -161,7 +165,7 @@ you no longer need it. The manual CSV export/import buttons have been removed.
 
 ```json
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "exportedAt": 1766140800000,
   "groups": [
     { "uid": "5e0c2a91-…", "name": "Fixed bills", "sortOrder": 0, "updated": 1766140800000 }
@@ -183,6 +187,10 @@ you no longer need it. The manual CSV export/import buttons have been removed.
           "sortOrder": 1, "updated": 1766141000000, "deleted": true },
         { "uid": "6d1f4b2a-…", "name": "Car loan", "planned": 3500, "actual": 3500,
           "sortOrder": 2, "updated": 1766140800000, "debtUid": "c0a8e7d2-…" }
+      ],
+      "notes": [
+        { "group": "5e0c2a91-…", "text": "Rent went up by R500", "updated": 1766140800000 },
+        { "group": null, "text": "", "updated": 1766141000000 }
       ]
     }
   ]
@@ -195,7 +203,9 @@ back. Debts work the same way. A repayment line carries its debt's `debtUid`,
 and a debt's balance is `openingBalance` minus the `actual` on its lines, so
 it is never stored. Groups work the same way, and a paid item keeps the Actual
 from before it was marked (`actualBeforePaid`) so un-marking can restore it.
-Format 2 added debts and format 3 added groups and Paid. Older files load
+Each month's `notes` are its group comments (`"group": null` is Other); a
+removed comment stays as empty text so the removal syncs. Format 2 added
+debts, format 3 added groups and Paid, and format 4 added comments. Older files load
 fine. If the file can't be read, or was written by a newer version of the app,
 the app shows an error and never overwrites it.
 

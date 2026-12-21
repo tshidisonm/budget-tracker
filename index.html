@@ -259,10 +259,15 @@
 
 <div id="groupModal" class="modal hidden">
   <div class="modal-card">
-    <h2>Edit group</h2>
+    <h2 id="groupModalTitle">Edit group</h2>
     <form id="groupForm" novalidate>
-      <label for="groupNameInput">Name</label>
-      <input id="groupNameInput" type="text" maxlength="40" autocomplete="off" />
+      <label for="groupNoteInput" id="groupNoteLabel">Comment for this month</label>
+      <textarea id="groupNoteInput" rows="3" autocomplete="off"></textarea>
+      <p class="field-note" id="groupNoteCount"></p>
+      <div id="groupNameField">
+        <label for="groupNameInput">Name</label>
+        <input id="groupNameInput" type="text" maxlength="40" autocomplete="off" />
+      </div>
       <p class="gate-error" id="groupError" role="alert"></p>
       <div class="modal-actions">
         <button type="submit" class="primary-btn">Save</button>

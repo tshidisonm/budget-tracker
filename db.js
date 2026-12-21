@@ -16,13 +16,18 @@
 // by all months; a category's `group_uid` puts it under one. A category can be
 // marked `paid`, which sets Actual to Planned and remembers the Actual from
 // before (`actual_before_paid`) so un-marking can restore it.
+//
+// Group notes (specs/group-comments.md) are one comment per group per month,
+// keyed by (month, group uid), with '' for Other. Clearing keeps the row with
+// empty text so the clear syncs; the newest change wins.
 
 const IDB_NAME = 'budget-ledger-db';
 const IDB_STORE = 'sqlite';
 const IDB_KEY = 'main';
 const IDB_OWNER_KEY = 'owner';
 
-const SUPPORTED_SCHEMA = 3; // 2 added debts, 3 groups and paid; older files are still read
+const SUPPORTED_SCHEMA = 4; // 2 added debts, 3 groups and paid, 4 group notes; older files are still read
+const NOTE_MAX = 500;
 
 const DEFAULT_CATEGORIES = [
   ['Housing (rent / room-share)', 6000, 0],
@@ -151,6 +156,20 @@ function createTables() {
   `);
   createDebtsTable();
   createGroupsTable();
+  createNotesTable();
+}
+
+function createNotesTable() {
+  db.run(`
+    CREATE TABLE IF NOT EXISTS group_notes (
+      month_id INTEGER NOT NULL,
+      group_uid TEXT NOT NULL,
+      text TEXT NOT NULL DEFAULT '',
+      updated INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (month_id, group_uid),
+      FOREIGN KEY (month_id) REFERENCES months(id) ON DELETE CASCADE
+    );
+  `);
 }
 
 function createGroupsTable() {
@@ -207,6 +226,7 @@ async function initDb({ seedIfEmpty = true } = {}) {
 //    gets a permanent uid.
 //  - `debt_uid` and the `debts` table (added with debts).
 //  - `group_uid`, `paid`, `actual_before_paid` and the `groups` table.
+//  - The `group_notes` table.
 function migrateSchema() {
   let changed = false;
   const monthCols = query('PRAGMA table_info(months)').map((r) => r.name);
@@ -251,6 +271,10 @@ function migrateSchema() {
   }
   if (!query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'groups'").length) {
     createGroupsTable();
+    changed = true;
+  }
+  if (!query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'group_notes'").length) {
+    createNotesTable();
     changed = true;
   }
   const missing = query('SELECT id FROM categories WHERE uid IS NULL');
@@ -439,7 +463,33 @@ function getMonthData(monthId) {
     [monthId]
   );
   categories.forEach((c) => { c.paid = !!c.paid; });
-  return { month, categories };
+  // notes: group uid ('' for Other) -> comment, for non-empty comments only.
+  const notes = {};
+  query("SELECT group_uid, text FROM group_notes WHERE month_id = ? AND text != ''", [monthId])
+    .forEach((n) => { notes[n.group_uid] = n.text; });
+  return { month, categories, notes };
+}
+
+// Normalizes a comment: trimmed, '' when blank. Throws if it is too long.
+function cleanNote(text) {
+  const t = String(text ?? '').trim();
+  if (t.length > NOTE_MAX) throw new Error(`A comment can be at most ${NOTE_MAX} characters.`);
+  return t;
+}
+
+// Sets (or, with '', clears) a group's comment for one month. groupUid null
+// means Other. Does nothing when the comment is unchanged.
+async function setGroupNote(monthId, groupUid, text) {
+  const key = groupUid || '';
+  const t = cleanNote(text);
+  const row = query('SELECT text FROM group_notes WHERE month_id = ? AND group_uid = ?', [monthId, key])[0];
+  if ((row ? row.text : '') === t) return;
+  run(
+    `INSERT INTO group_notes (month_id, group_uid, text, updated) VALUES (?, ?, ?, ?)
+     ON CONFLICT (month_id, group_uid) DO UPDATE SET text = excluded.text, updated = excluded.updated`,
+    [monthId, key, t, Date.now()]
+  );
+  await persist();
 }
 
 async function updateIncome(monthId, income) {
@@ -567,6 +617,7 @@ async function deleteGroup(uid) {
   const now = Date.now();
   run('UPDATE groups SET deleted = 1, updated = ? WHERE uid = ?', [now, uid]);
   run('UPDATE categories SET group_uid = NULL, updated = ? WHERE group_uid = ? AND deleted = 0', [now, uid]);
+  run("UPDATE group_notes SET text = '', updated = ? WHERE group_uid = ? AND text != ''", [now, uid]);
   await persist();
 }
 
@@ -724,6 +775,19 @@ function validateDoc(doc) {
       if (uids.has(c.uid)) throw new DataFormatError('invalid', 'Budget data has a duplicate category id.');
       uids.add(c.uid);
     }
+    if (m.notes !== undefined) {
+      if (!Array.isArray(m.notes)) throw new DataFormatError('invalid', `Budget data has malformed comments in ${m.yearMonth}.`);
+      const seen = new Set();
+      for (const n of m.notes) {
+        if (!n || typeof n.text !== 'string' || n.text.length > NOTE_MAX ||
+            !(n.group === null || (typeof n.group === 'string' && n.group))) {
+          throw new DataFormatError('invalid', `Budget data has a malformed comment in ${m.yearMonth}.`);
+        }
+        const key = n.group || '';
+        if (seen.has(key)) throw new DataFormatError('invalid', `Budget data has a duplicate comment in ${m.yearMonth}.`);
+        seen.add(key);
+      }
+    }
   }
 }
 
@@ -755,6 +819,10 @@ function exportJson() {
     return out;
   });
   const byMonth = new Map(months.map((m) => [m.id, []]));
+  const notesByMonth = new Map(months.map((m) => [m.id, []]));
+  query('SELECT month_id, group_uid, text, updated FROM group_notes ORDER BY month_id, group_uid').forEach((n) => {
+    notesByMonth.get(n.month_id)?.push({ group: n.group_uid || null, text: n.text, updated: n.updated });
+  });
   for (const c of cats) {
     const out = {
       uid: c.uid,
@@ -782,7 +850,8 @@ function exportJson() {
       yearMonth: m.year_month,
       income: m.income,
       updated: m.updated,
-      categories: byMonth.get(m.id)
+      categories: byMonth.get(m.id),
+      notes: notesByMonth.get(m.id)
     }))
   };
 }
@@ -798,6 +867,7 @@ async function replaceFromJson(doc) {
     run('INSERT INTO months (year_month, income, updated) VALUES (?, ?, ?)', [m.yearMonth, num(m.income), num(m.updated)]);
     const monthId = lastInsertId();
     for (const c of m.categories) insertCategoryFromDoc(monthId, c);
+    for (const n of m.notes || []) insertNoteFromDoc(monthId, n);
   }
   for (const d of doc.debts || []) insertDebtFromDoc(d);
   for (const g of doc.groups || []) insertGroupFromDoc(g);
@@ -824,6 +894,11 @@ function insertCategoryFromDoc(monthId, c) {
     [monthId, c.uid, c.name, num(c.planned), num(c.actual), num(c.sortOrder), num(c.updated), c.deleted ? 1 : 0,
       debtUidOf(c), groupUidOf(c), paid, before]
   );
+}
+
+function insertNoteFromDoc(monthId, n) {
+  run('INSERT INTO group_notes (month_id, group_uid, text, updated) VALUES (?, ?, ?, ?)',
+    [monthId, n.group || '', n.text, num(n.updated)]);
 }
 
 function insertGroupFromDoc(g) {
@@ -869,7 +944,7 @@ function catKey(name, planned, actual, sortOrder, deleted, debtUid, groupUid, pa
 // that category's uid — so pre-update data isn't duplicated.
 async function mergeJson(doc, { adoptByName = false } = {}) {
   validateDoc(doc);
-  const stats = { monthsAdded: 0, categoriesAdded: 0, cellsUpdated: 0, debtsAdded: 0, groupsAdded: 0 };
+  const stats = { monthsAdded: 0, categoriesAdded: 0, cellsUpdated: 0, debtsAdded: 0, groupsAdded: 0, notesAdded: 0 };
 
   const localGroups = new Map(
     query('SELECT id, uid, name, sort_order, updated, deleted FROM groups').map((g) => [g.uid, g])
@@ -986,8 +1061,32 @@ async function mergeJson(doc, { adoptByName = false } = {}) {
     }
   }
 
+  // Group notes: matched by (month, group); the newer `updated` wins.
+  const localNotes = new Map(
+    query('SELECT month_id, group_uid, text, updated FROM group_notes').map((n) => [n.month_id + '\u0000' + n.group_uid, n])
+  );
+  for (const m of doc.months) {
+    const monthId = localMonths.get(m.yearMonth).id;
+    for (const n of m.notes || []) {
+      const key = n.group || '';
+      const local = localNotes.get(monthId + '\u0000' + key);
+      if (!local) {
+        insertNoteFromDoc(monthId, n);
+        stats.notesAdded++;
+        continue;
+      }
+      const updated = num(n.updated);
+      if (n.text === local.text && updated === local.updated) continue;
+      if (remoteWins(updated, local.updated, n.text, local.text)) {
+        run('UPDATE group_notes SET text = ?, updated = ? WHERE month_id = ? AND group_uid = ?', [n.text, updated, monthId, key]);
+        stats.cellsUpdated++;
+      }
+    }
+  }
+
   await persist();
-  stats.changed = stats.monthsAdded + stats.categoriesAdded + stats.cellsUpdated + stats.debtsAdded + stats.groupsAdded > 0;
+  stats.changed = stats.monthsAdded + stats.categoriesAdded + stats.cellsUpdated + stats.debtsAdded + stats.groupsAdded +
+    stats.notesAdded > 0;
   return stats;
 }
 
@@ -1121,6 +1220,8 @@ window.BudgetDB = {
   renameGroup,
   moveGroup,
   deleteGroup,
+  setGroupNote,
+  NOTE_MAX,
   listDebts,
   findDebt,
   totalOwed,
