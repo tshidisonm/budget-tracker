@@ -118,7 +118,7 @@ function afterDataChange() {
 
 function wireEvents() {
   $('#incomeToggle').addEventListener('click', () => {
-    const hidden = !document.querySelector('.income-card').classList.contains('masked');
+    const hidden = !document.querySelector('.side').classList.contains('masked');
     setIncomeHidden(hidden);
     if (!hidden) $('#incomeInput').focus();
   });
@@ -220,13 +220,13 @@ function reset() {
   setIncomeHidden(true);
 }
 
-// Take-home income starts hidden; the Show button reveals it until the app
-// locks or reloads.
+// Take-home income and Remaining (which would give income away) start hidden;
+// the Show button reveals them until the app locks or reloads.
 function setIncomeHidden(hidden) {
-  const card = document.querySelector('.income-card');
+  const side = document.querySelector('.side');
   const btn = $('#incomeToggle');
-  if (!card || !btn) return;
-  card.classList.toggle('masked', hidden);
+  if (!side || !btn) return;
+  side.classList.toggle('masked', hidden);
   btn.textContent = hidden ? 'Show' : 'Hide';
   btn.setAttribute('aria-pressed', String(!hidden));
 }

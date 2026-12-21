@@ -246,15 +246,24 @@ main {
 .income-head label { margin-bottom: 0; }
 .income-head .link-btn { padding: 0 2px; font-size: 13px; }
 .income-mask {
-  display: none;
   font-family: var(--mono);
   font-size: 30px;
   font-weight: 650;
   letter-spacing: 0.08em;
   color: var(--text-soft);
 }
-.income-card.masked .income-mask { display: inline; }
-.income-card.masked #incomeInput { display: none; }
+/* While the side panel is .masked, income and Remaining show placeholders. */
+.mask { display: none; }
+.side.masked .mask { display: inline; }
+.side.masked #incomeInput,
+.side.masked .maskable { display: none; }
+.summary-row strong.mask,
+.summary-row.negative strong.mask {
+  color: var(--text-soft);
+  background: none;
+  padding: 0;
+  letter-spacing: 0.08em;
+}
 
 input[type="number"]::-webkit-outer-spin-button,
 input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }

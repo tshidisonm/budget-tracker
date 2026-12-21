@@ -147,15 +147,15 @@
         <button id="addCategoryBtn" class="link-btn add-row">+ Add category</button>
       </section>
 
-      <aside class="side">
-        <section class="income-card masked">
+      <aside class="side masked">
+        <section class="income-card">
           <div class="income-head">
             <label for="incomeInput">Monthly take-home income</label>
-            <button id="incomeToggle" class="link-btn" type="button" aria-pressed="false" aria-controls="incomeInput">Show</button>
+            <button id="incomeToggle" class="link-btn" type="button" aria-pressed="false" aria-controls="incomeInput remaining">Show</button>
           </div>
           <div class="income-row">
             <span class="currency">R</span>
-            <span class="income-mask" aria-label="Income hidden">••••••</span>
+            <span class="income-mask mask" aria-label="Income hidden">••••••</span>
             <input type="number" id="incomeInput" inputmode="decimal" step="1" />
           </div>
         </section>
@@ -171,7 +171,8 @@
           </div>
           <div class="summary-row">
             <span>Remaining</span>
-            <strong id="remaining">R0</strong>
+            <strong class="mask" aria-label="Remaining hidden">R••••</strong>
+            <strong id="remaining" class="maskable">R0</strong>
           </div>
           <div class="summary-row highlight">
             <span>Savings rate</span>
