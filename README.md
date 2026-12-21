@@ -28,12 +28,13 @@ pin.js            – app PIN: hashing, wrong-attempt lockout, Forgot PIN reset
 sync.js           – backs up to budget_data.json in Drive after every change
 drive.js          – Google sign-in (Google Identity Services) and Drive REST calls
 db.js             – SQLite (sql.js) + IndexedDB storage, JSON export/merge
-app.js            – budget screen: rendering and editing
+app.js            – budget screen: rendering, editing, Budget / Debts switch
+debts.js          – Debts tab and the add/edit debt form
 sw.js             – service worker (caches the app so it opens offline)
 manifest.json     – PWA manifest
 sql-wasm.js/.wasm – the SQLite WebAssembly engine (self-hosted, no CDN)
 icons/            – app icons
-specs/            – the spec and implementation plan for sign-in + Drive storage
+specs/            – specs: sign-in + Drive storage (with its plan), debts
 ```
 
 ## 1. Create a Google Client ID (required, ~5 minutes)
@@ -111,6 +112,15 @@ copies pick up the new version.
 - **Google session expiry:** Google sign-ins last about an hour. If the app
   can't renew it quietly (browsers often block this), it locks and asks you to
   sign in again. Your data is kept.
+- **Income is hidden** until you tap **Show** next to it; Remaining is hidden
+  with it. Both are hidden again whenever the app locks.
+- **Debts:** open the **Debts** tab and tap **+ Add debt** (name, current
+  balance, monthly payment). Each debt gets a repayment line, tagged **Debt**,
+  in the current month and in every new month. Whatever you enter as **Actual**
+  on that line comes off the balance. Tap a debt to rename it, change its
+  payment, correct its balance from your statement, or delete it. A debt at R0
+  shows **Paid off** and stops getting new lines. Interest isn't calculated.
+  See `specs/debts.md`.
 - **Several devices on one account** work together: before every backup the
   app merges in the Drive copy, and the newest change to each month and each
   category wins — including deletes and renames.
@@ -138,8 +148,12 @@ you no longer need it. The manual CSV export/import buttons have been removed.
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "exportedAt": 1766140800000,
+  "debts": [
+    { "uid": "c0a8e7d2-…", "name": "Car loan", "openingBalance": 85000,
+      "monthlyPayment": 3500, "updated": 1766140800000 }
+  ],
   "months": [
     {
       "yearMonth": "2026-12",
@@ -149,7 +163,9 @@ you no longer need it. The manual CSV export/import buttons have been removed.
         { "uid": "3f2b9c1e-…", "name": "Rent", "planned": 7000, "actual": 7000,
           "sortOrder": 0, "updated": 1766140800000 },
         { "uid": "a91d0e57-…", "name": "Gym", "planned": 0, "actual": 0,
-          "sortOrder": 1, "updated": 1766141000000, "deleted": true }
+          "sortOrder": 1, "updated": 1766141000000, "deleted": true },
+        { "uid": "6d1f4b2a-…", "name": "Car loan", "planned": 3500, "actual": 3500,
+          "sortOrder": 2, "updated": 1766140800000, "debtUid": "c0a8e7d2-…" }
       ]
     }
   ]
@@ -158,7 +174,9 @@ you no longer need it. The manual CSV export/import buttons have been removed.
 
 Each category has a permanent `uid`. Deleted categories stay as records with
 `"deleted": true`, so a delete syncs to your other devices instead of coming
-back. If the file can't be read, or was written by a newer version of the app,
+back. Debts work the same way. A repayment line carries its debt's `debtUid`,
+and a debt's balance is `openingBalance` minus the `actual` on its lines, so
+it is never stored. Format 2 added debts; older format-1 files load fine. If the file can't be read, or was written by a newer version of the app,
 the app shows an error and never overwrites it.
 
 **`budget_pin.json`** — a salted hash of your PIN (PBKDF2-SHA-256), never the

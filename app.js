@@ -55,6 +55,7 @@ async function loadMonth(monthId) {
   $('#incomeInput').value = month.income;
   renderCategories(categories);
   recalcSummary(month.income, categories);
+  window.DebtsView.render();
   await refreshMonthSelector();
 }
 
@@ -75,8 +76,13 @@ function renderCategories(categories) {
   categories.forEach((cat) => {
     const tr = document.createElement('tr');
     tr.dataset.id = cat.id;
+    // A debt's repayment line: its name follows the debt (specs/debts.md).
+    const nameCell = cat.debt
+      ? `<div class="name-wrap"><input class="cat-name-input" value="${escapeHtml(cat.name)}" readonly
+           title="Rename it on the Debts tab" /><span class="debt-tag">Debt</span></div>`
+      : `<input class="cat-name-input" value="${escapeHtml(cat.name)}" />`;
     tr.innerHTML = `
-      <td class="col-name"><input class="cat-name-input" value="${escapeHtml(cat.name)}" /></td>
+      <td class="col-name">${nameCell}</td>
       <td class="col-amount"><input class="cat-amount-input" type="number" inputmode="decimal" data-field="planned" value="${cat.planned}" /></td>
       <td class="col-amount"><input class="cat-amount-input" type="number" inputmode="decimal" data-field="actual" value="${cat.actual}" /></td>
       <td class="col-action"><button class="row-delete" aria-label="Delete category">✕</button></td>
@@ -111,12 +117,36 @@ function recalcSummary(income, categories) {
 function afterDataChange() {
   const { month, categories } = window.BudgetDB.getMonthData(state.monthId);
   recalcSummary(month.income, categories);
+  window.DebtsView.render(); // an Actual on a repayment line changes a balance
   window.Sync.schedule();
+}
+
+// After a debt is added, edited or deleted: its lines may have changed.
+async function afterDebtChange() {
+  if (state.monthId !== null) await loadMonth(state.monthId);
+  else window.DebtsView.render();
+  window.Sync.schedule();
+}
+
+// 'budget' or 'debts'.
+function setView(view) {
+  const debts = view === 'debts';
+  $('#budgetView').hidden = debts;
+  $('#debtsView').hidden = !debts;
+  $('#budgetTab').classList.toggle('active', !debts);
+  $('#debtsTab').classList.toggle('active', debts);
+  $('#budgetTab').setAttribute('aria-selected', String(!debts));
+  $('#debtsTab').setAttribute('aria-selected', String(debts));
+  if (debts) window.DebtsView.render();
 }
 
 // ---------------- Event wiring ----------------
 
 function wireEvents() {
+  $('#budgetTab').addEventListener('click', () => setView('budget'));
+  $('#debtsTab').addEventListener('click', () => setView('debts'));
+  window.DebtsView.wire(afterDebtChange);
+
   $('#incomeToggle').addEventListener('click', () => {
     const hidden = !document.querySelector('.side').classList.contains('masked');
     setIncomeHidden(hidden);
@@ -136,7 +166,7 @@ function wireEvents() {
       const field = e.target.dataset.field;
       await window.BudgetDB.updateCategory(catId, field, parseFloat(e.target.value) || 0);
       afterDataChange();
-    } else if (e.target.classList.contains('cat-name-input')) {
+    } else if (e.target.classList.contains('cat-name-input') && !e.target.readOnly) {
       await window.BudgetDB.renameCategory(catId, e.target.value.trim() || 'Untitled');
       afterDataChange();
     }
@@ -218,6 +248,8 @@ function reset() {
   state = { monthId: null, yearMonth: null };
   pendingRerender = false;
   setIncomeHidden(true);
+  window.DebtsView.clear();
+  setView('budget');
 }
 
 // Take-home income and Remaining (which would give income away) start hidden;

@@ -121,7 +121,13 @@
     <button id="dismissResetWarningBtn" class="link-btn">Dismiss</button>
   </div>
 
+  <nav class="view-switch" role="tablist" aria-label="View">
+    <button id="budgetTab" class="view-tab active" role="tab" aria-selected="true" aria-controls="budgetView">Budget</button>
+    <button id="debtsTab" class="view-tab" role="tab" aria-selected="false" aria-controls="debtsView">Debts</button>
+  </nav>
+
   <main>
+    <div id="budgetView" role="tabpanel" aria-labelledby="budgetTab">
     <section class="month-bar">
       <button id="prevMonth" class="icon-btn" aria-label="Previous month">←</button>
       <div class="month-label">
@@ -181,6 +187,17 @@
         </section>
       </aside>
     </div>
+    </div>
+
+    <section id="debtsView" class="debts-card" role="tabpanel" aria-labelledby="debtsTab" hidden>
+      <div class="debts-head">
+        <span>Total owed</span>
+        <strong id="totalOwed">R0</strong>
+      </div>
+      <ul id="debtList" class="debt-list"></ul>
+      <p id="debtsEmpty" class="debts-empty">No debts yet. Add one and its repayment shows up in your monthly budget.</p>
+      <button id="addDebtBtn" class="link-btn add-row">+ Add debt</button>
+    </section>
 
     <section class="backup-strip">
       <div class="backup-status">
@@ -207,6 +224,33 @@
       <button id="closeSettingsBtn" class="link-btn">Close</button>
     </div>
     <p class="modal-note" id="lastSyncNote"></p>
+  </div>
+</div>
+
+<div id="debtModal" class="modal hidden">
+  <div class="modal-card">
+    <h2 id="debtModalTitle">Add debt</h2>
+    <form id="debtForm" novalidate>
+      <label for="debtNameInput">Name</label>
+      <input id="debtNameInput" type="text" maxlength="60" autocomplete="off" />
+      <label for="debtBalanceInput">Current balance (R)</label>
+      <input id="debtBalanceInput" type="number" inputmode="decimal" step="0.01" min="0" />
+      <label for="debtPaymentInput">Monthly payment (R)</label>
+      <input id="debtPaymentInput" type="number" inputmode="decimal" step="0.01" min="0" />
+      <p class="gate-error" id="debtError" role="alert"></p>
+      <div class="modal-actions">
+        <button type="submit" class="primary-btn">Save</button>
+        <button type="button" id="cancelDebtBtn" class="link-btn">Cancel</button>
+        <button type="button" id="deleteDebtBtn" class="link-btn danger-link" hidden>Delete debt</button>
+      </div>
+      <div id="deleteDebtConfirm" class="delete-confirm" hidden>
+        <p>Delete <strong id="deleteDebtName"></strong>? Payments already recorded stay in your budget as ordinary categories.</p>
+        <div class="modal-actions">
+          <button type="button" id="confirmDeleteDebtBtn" class="primary-btn danger-btn">Delete</button>
+          <button type="button" id="keepDebtBtn" class="link-btn">Keep it</button>
+        </div>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -239,6 +283,7 @@
 <script src="pin.js"></script>
 <script src="gate.js"></script>
 <script src="sync.js"></script>
+<script src="debts.js"></script>
 <script src="app.js"></script>
 <script src="session.js"></script>
 </body>

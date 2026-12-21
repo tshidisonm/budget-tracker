@@ -6,13 +6,18 @@
 // deleting sets `deleted = 1` (a deletion record), so merges with the copy in
 // Google Drive match by uid and the newest change — including a delete — wins.
 // See specs/google-signin-drive-json.md, "Merge rules".
+//
+// Debts (specs/debts.md) work the same way: a permanent uid, deletion records,
+// newest change wins. A category with a `debt_uid` is that debt's repayment
+// line for its month; a debt's balance is its opening balance minus the Actual
+// on all its live lines, worked out on demand and never stored.
 
 const IDB_NAME = 'budget-ledger-db';
 const IDB_STORE = 'sqlite';
 const IDB_KEY = 'main';
 const IDB_OWNER_KEY = 'owner';
 
-const SUPPORTED_SCHEMA = 1;
+const SUPPORTED_SCHEMA = 2; // 2 added debts; version 1 files are still read
 
 const DEFAULT_CATEGORIES = [
   ['Housing (rent / room-share)', 6000, 0],
@@ -131,9 +136,25 @@ function createTables() {
       sort_order INTEGER NOT NULL DEFAULT 0,
       updated INTEGER NOT NULL DEFAULT 0,
       deleted INTEGER NOT NULL DEFAULT 0,
+      debt_uid TEXT,
       FOREIGN KEY (month_id) REFERENCES months(id) ON DELETE CASCADE
     );
     CREATE UNIQUE INDEX categories_uid ON categories(uid);
+  `);
+  createDebtsTable();
+}
+
+function createDebtsTable() {
+  db.run(`
+    CREATE TABLE IF NOT EXISTS debts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uid TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      opening_balance REAL NOT NULL DEFAULT 0,
+      monthly_payment REAL NOT NULL DEFAULT 0,
+      updated INTEGER NOT NULL DEFAULT 0,
+      deleted INTEGER NOT NULL DEFAULT 0
+    );
   `);
 }
 
@@ -162,6 +183,7 @@ async function initDb({ seedIfEmpty = true } = {}) {
 //    stamp so they win ties against legacy CSVs that carry none.
 //  - `uid` and `deleted` (added with Drive JSON sync): every existing category
 //    gets a permanent uid.
+//  - `debt_uid` and the `debts` table (added with debts).
 function migrateSchema() {
   let changed = false;
   const monthCols = query('PRAGMA table_info(months)').map((r) => r.name);
@@ -182,6 +204,14 @@ function migrateSchema() {
   }
   if (!catCols.includes('deleted')) {
     run('ALTER TABLE categories ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
+    changed = true;
+  }
+  if (!catCols.includes('debt_uid')) {
+    run('ALTER TABLE categories ADD COLUMN debt_uid TEXT');
+    changed = true;
+  }
+  if (!query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'debts'").length) {
+    createDebtsTable();
     changed = true;
   }
   const missing = query('SELECT id FROM categories WHERE uid IS NULL');
@@ -286,6 +316,10 @@ function getOrCreateMonth(yearMonth) {
   const rows = query('SELECT id, year_month, income FROM months WHERE year_month = ?', [yearMonth]);
   if (rows.length) return rows[0];
   const monthId = seedMonth(yearMonth, 20000, DEFAULT_CATEGORIES);
+  // A new month gets a repayment line for each active (not paid off) debt.
+  listDebts()
+    .filter((d) => !d.paidOff)
+    .forEach((d) => addDebtLine(monthId, d.uid, d.name, d.monthly_payment));
   return { id: monthId, year_month: yearMonth, income: 20000, created: true };
 }
 
@@ -299,8 +333,14 @@ function isOpen() {
 
 function getMonthData(monthId) {
   const month = query('SELECT id, year_month, income FROM months WHERE id = ?', [monthId])[0];
+  // `debt` is the uid of the line's debt, or null for an ordinary category
+  // (including a line whose debt was deleted or is unknown).
   const categories = query(
-    'SELECT id, name, planned, actual, sort_order FROM categories WHERE month_id = ? AND deleted = 0 ORDER BY sort_order, id',
+    `SELECT c.id, c.name, c.planned, c.actual, c.sort_order, d.uid AS debt
+       FROM categories c
+       LEFT JOIN debts d ON d.uid = c.debt_uid AND d.deleted = 0
+      WHERE c.month_id = ? AND c.deleted = 0
+      ORDER BY c.sort_order, c.id`,
     [monthId]
   );
   return { month, categories };
@@ -338,6 +378,111 @@ async function renameCategory(catId, name) {
   await persist();
 }
 
+// ---- Debts (specs/debts.md) ----------------------------------------------
+
+function nextSortOrder(monthId) {
+  return query('SELECT COALESCE(MAX(sort_order), -1) AS m FROM categories WHERE month_id = ?', [monthId])[0].m + 1;
+}
+
+function addDebtLine(monthId, debtUid, name, planned) {
+  run(
+    'INSERT INTO categories (month_id, uid, name, planned, actual, sort_order, updated, debt_uid) VALUES (?, ?, ?, ?, 0, ?, ?, ?)',
+    [monthId, newUid(), name, planned, nextSortOrder(monthId), Date.now(), debtUid]
+  );
+}
+
+// Live debts with their balances: active ones first, then paid off; oldest
+// first within each group.
+function listDebts() {
+  const rows = query(
+    `SELECT d.id, d.uid, d.name, d.opening_balance, d.monthly_payment,
+            d.opening_balance - COALESCE(
+              (SELECT SUM(c.actual) FROM categories c WHERE c.debt_uid = d.uid AND c.deleted = 0), 0
+            ) AS balance
+       FROM debts d
+      WHERE d.deleted = 0
+      ORDER BY d.id`
+  );
+  rows.forEach((d) => {
+    d.balance = Math.round(d.balance * 100) / 100;
+    d.paidOff = d.balance <= 0;
+  });
+  return rows.filter((d) => !d.paidOff).concat(rows.filter((d) => d.paidOff));
+}
+
+function findDebt(uid) {
+  return listDebts().find((d) => d.uid === uid) || null;
+}
+
+// Sum of the balances of debts that aren't paid off.
+function totalOwed() {
+  return listDebts().reduce((s, d) => s + (d.paidOff ? 0 : d.balance), 0);
+}
+
+function paidSoFar(uid) {
+  return query(
+    'SELECT COALESCE(SUM(actual), 0) AS p FROM categories WHERE debt_uid = ? AND deleted = 0',
+    [uid]
+  )[0].p;
+}
+
+// Live lines of a debt in the current calendar month and later months.
+function currentAndLaterLines(uid) {
+  return query(
+    `SELECT c.id, c.actual FROM categories c JOIN months m ON m.id = c.month_id
+      WHERE c.debt_uid = ? AND c.deleted = 0 AND m.year_month >= ?`,
+    [uid, currentYearMonth()]
+  );
+}
+
+// Adds a debt, and its line to the current calendar month if that month
+// exists. Returns the new debt's uid.
+async function addDebt({ name, balance, monthlyPayment }) {
+  const uid = newUid();
+  run(
+    'INSERT INTO debts (uid, name, opening_balance, monthly_payment, updated) VALUES (?, ?, ?, ?, ?)',
+    [uid, name, balance, monthlyPayment, Date.now()]
+  );
+  const month = findMonth(currentYearMonth());
+  if (month && balance > 0) addDebtLine(month.id, uid, name, monthlyPayment);
+  await persist();
+  return uid;
+}
+
+// Edits a debt. `balance` is the corrected current balance: the opening
+// balance is set so the payments recorded so far bring it to that figure.
+// Renaming also renames its lines in the current and later months. Returns
+// false if the debt no longer exists (deleted on another device).
+async function updateDebt(uid, { name, balance, monthlyPayment }) {
+  const debt = findDebt(uid);
+  if (!debt) return false;
+  const now = Date.now();
+  run(
+    'UPDATE debts SET name = ?, opening_balance = ?, monthly_payment = ?, updated = ? WHERE uid = ?',
+    [name, balance + paidSoFar(uid), monthlyPayment, now, uid]
+  );
+  if (name !== debt.name) {
+    currentAndLaterLines(uid).forEach((l) => {
+      run('UPDATE categories SET name = ?, updated = ? WHERE id = ?', [name, now, l.id]);
+    });
+  }
+  await persist();
+  return true;
+}
+
+// Deletes a debt (keeping a deletion record). Its lines in the current and
+// later months are deleted if nothing was paid on them; every other line stays
+// as an ordinary category.
+async function deleteDebt(uid) {
+  const now = Date.now();
+  run('UPDATE debts SET deleted = 1, updated = ? WHERE uid = ?', [now, uid]);
+  currentAndLaterLines(uid).forEach((l) => {
+    if (Number(l.actual) === 0) run('UPDATE categories SET deleted = 1, updated = ? WHERE id = ?', [now, l.id]);
+  });
+  run('UPDATE categories SET debt_uid = NULL, updated = ? WHERE debt_uid = ? AND deleted = 0', [now, uid]);
+  await persist();
+}
+
 // ---- Drive JSON document (budget_data.json) --------------------------
 
 // Throws DataFormatError unless doc is a budget document this version can
@@ -353,6 +498,17 @@ function validateDoc(doc) {
     );
   }
   if (!Array.isArray(doc.months)) throw new DataFormatError('invalid', 'Budget data has no months.');
+  if (doc.debts !== undefined) {
+    if (!Array.isArray(doc.debts)) throw new DataFormatError('invalid', 'Budget data has malformed debts.');
+    const debtUids = new Set();
+    for (const d of doc.debts) {
+      if (!d || typeof d.uid !== 'string' || !d.uid || typeof d.name !== 'string') {
+        throw new DataFormatError('invalid', 'Budget data has a malformed debt.');
+      }
+      if (debtUids.has(d.uid)) throw new DataFormatError('invalid', 'Budget data has a duplicate debt id.');
+      debtUids.add(d.uid);
+    }
+  }
   const uids = new Set();
   for (const m of doc.months) {
     if (!m || typeof m.yearMonth !== 'string' || !/^\d{4}-\d{2}$/.test(m.yearMonth) || !Array.isArray(m.categories)) {
@@ -375,8 +531,21 @@ function num(v) {
 function exportJson() {
   const months = query('SELECT id, year_month, income, updated FROM months ORDER BY year_month');
   const cats = query(
-    'SELECT month_id, uid, name, planned, actual, sort_order, updated, deleted FROM categories ORDER BY sort_order, id'
+    'SELECT month_id, uid, name, planned, actual, sort_order, updated, deleted, debt_uid FROM categories ORDER BY sort_order, id'
   );
+  const debts = query(
+    'SELECT uid, name, opening_balance, monthly_payment, updated, deleted FROM debts ORDER BY id'
+  ).map((d) => {
+    const out = {
+      uid: d.uid,
+      name: d.name,
+      openingBalance: d.opening_balance,
+      monthlyPayment: d.monthly_payment,
+      updated: d.updated
+    };
+    if (d.deleted) out.deleted = true;
+    return out;
+  });
   const byMonth = new Map(months.map((m) => [m.id, []]));
   for (const c of cats) {
     const out = {
@@ -388,11 +557,13 @@ function exportJson() {
       updated: c.updated
     };
     if (c.deleted) out.deleted = true;
+    if (c.debt_uid) out.debtUid = c.debt_uid;
     byMonth.get(c.month_id)?.push(out);
   }
   return {
     schemaVersion: SUPPORTED_SCHEMA,
     exportedAt: Date.now(),
+    debts,
     months: months.map((m) => ({
       yearMonth: m.year_month,
       income: m.income,
@@ -414,14 +585,30 @@ async function replaceFromJson(doc) {
     const monthId = lastInsertId();
     for (const c of m.categories) insertCategoryFromDoc(monthId, c);
   }
+  for (const d of doc.debts || []) insertDebtFromDoc(d);
   await persist();
+}
+
+function debtUidOf(c) {
+  return typeof c.debtUid === 'string' && c.debtUid ? c.debtUid : null;
 }
 
 function insertCategoryFromDoc(monthId, c) {
   run(
-    'INSERT INTO categories (month_id, uid, name, planned, actual, sort_order, updated, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [monthId, c.uid, c.name, num(c.planned), num(c.actual), num(c.sortOrder), num(c.updated), c.deleted ? 1 : 0]
+    'INSERT INTO categories (month_id, uid, name, planned, actual, sort_order, updated, deleted, debt_uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [monthId, c.uid, c.name, num(c.planned), num(c.actual), num(c.sortOrder), num(c.updated), c.deleted ? 1 : 0, debtUidOf(c)]
   );
+}
+
+function insertDebtFromDoc(d) {
+  run(
+    'INSERT INTO debts (uid, name, opening_balance, monthly_payment, updated, deleted) VALUES (?, ?, ?, ?, ?, ?)',
+    [d.uid, d.name, num(d.openingBalance), num(d.monthlyPayment), num(d.updated), d.deleted ? 1 : 0]
+  );
+}
+
+function debtKey(name, openingBalance, monthlyPayment, deleted) {
+  return JSON.stringify([name, openingBalance, monthlyPayment, deleted ? 1 : 0]);
 }
 
 // Deterministic tie-break when both sides have the same `updated` but
@@ -431,20 +618,43 @@ function remoteWins(remoteUpdated, localUpdated, remoteKey, localKey) {
   return remoteKey > localKey;
 }
 
-function catKey(name, planned, actual, sortOrder, deleted) {
-  return JSON.stringify([name, planned, actual, sortOrder, deleted ? 1 : 0]);
+function catKey(name, planned, actual, sortOrder, deleted, debtUid) {
+  return JSON.stringify([name, planned, actual, sortOrder, deleted ? 1 : 0, debtUid || null]);
 }
 
 // Merges a Drive document into the local database (spec "Merge rules"):
-// months by yearMonth, categories by uid; the newer `updated` wins the whole
-// row, including its deleted state; rows on one side only are added.
+// months by yearMonth, categories and debts by uid; the newer `updated` wins
+// the whole row, including its deleted state; rows on one side only are added.
 //
 // adoptByName (migration only): a local category whose uid isn't in the doc,
 // but whose month and name match a doc category not otherwise matched, takes
 // that category's uid — so pre-update data isn't duplicated.
 async function mergeJson(doc, { adoptByName = false } = {}) {
   validateDoc(doc);
-  const stats = { monthsAdded: 0, categoriesAdded: 0, cellsUpdated: 0 };
+  const stats = { monthsAdded: 0, categoriesAdded: 0, cellsUpdated: 0, debtsAdded: 0 };
+
+  const localDebts = new Map(
+    query('SELECT id, uid, name, opening_balance, monthly_payment, updated, deleted FROM debts').map((d) => [d.uid, d])
+  );
+  for (const d of doc.debts || []) {
+    const local = localDebts.get(d.uid);
+    if (!local) {
+      insertDebtFromDoc(d);
+      stats.debtsAdded++;
+      continue;
+    }
+    const remoteKey = debtKey(d.name, num(d.openingBalance), num(d.monthlyPayment), d.deleted);
+    const localKey = debtKey(local.name, local.opening_balance, local.monthly_payment, local.deleted);
+    const updated = num(d.updated);
+    if (remoteKey === localKey && updated === local.updated) continue;
+    if (remoteWins(updated, local.updated, remoteKey, localKey)) {
+      run(
+        'UPDATE debts SET name = ?, opening_balance = ?, monthly_payment = ?, updated = ?, deleted = ? WHERE id = ?',
+        [d.name, num(d.openingBalance), num(d.monthlyPayment), updated, d.deleted ? 1 : 0, local.id]
+      );
+      stats.cellsUpdated++;
+    }
+  }
 
   const localMonths = new Map();
   query('SELECT id, year_month, income, updated FROM months').forEach((m) => localMonths.set(m.year_month, m));
@@ -467,7 +677,7 @@ async function mergeJson(doc, { adoptByName = false } = {}) {
   }
 
   const localCats = query(
-    'SELECT id, month_id, uid, name, planned, actual, sort_order, updated, deleted FROM categories'
+    'SELECT id, month_id, uid, name, planned, actual, sort_order, updated, deleted, debt_uid FROM categories'
   );
   const byUid = new Map(localCats.map((c) => [c.uid, c]));
 
@@ -499,14 +709,14 @@ async function mergeJson(doc, { adoptByName = false } = {}) {
         stats.categoriesAdded++;
         continue;
       }
-      const remoteKey = catKey(c.name, num(c.planned), num(c.actual), num(c.sortOrder), c.deleted);
-      const localKey = catKey(local.name, local.planned, local.actual, local.sort_order, local.deleted);
+      const remoteKey = catKey(c.name, num(c.planned), num(c.actual), num(c.sortOrder), c.deleted, debtUidOf(c));
+      const localKey = catKey(local.name, local.planned, local.actual, local.sort_order, local.deleted, local.debt_uid);
       const updated = num(c.updated);
       if (remoteKey === localKey && updated === local.updated) continue;
       if (remoteWins(updated, local.updated, remoteKey, localKey)) {
         run(
-          'UPDATE categories SET name = ?, planned = ?, actual = ?, sort_order = ?, updated = ?, deleted = ? WHERE id = ?',
-          [c.name, num(c.planned), num(c.actual), num(c.sortOrder), updated, c.deleted ? 1 : 0, local.id]
+          'UPDATE categories SET name = ?, planned = ?, actual = ?, sort_order = ?, updated = ?, deleted = ?, debt_uid = ? WHERE id = ?',
+          [c.name, num(c.planned), num(c.actual), num(c.sortOrder), updated, c.deleted ? 1 : 0, debtUidOf(c), local.id]
         );
         stats.cellsUpdated++;
       }
@@ -514,7 +724,7 @@ async function mergeJson(doc, { adoptByName = false } = {}) {
   }
 
   await persist();
-  stats.changed = stats.monthsAdded + stats.categoriesAdded + stats.cellsUpdated > 0;
+  stats.changed = stats.monthsAdded + stats.categoriesAdded + stats.cellsUpdated + stats.debtsAdded > 0;
   return stats;
 }
 
@@ -639,6 +849,12 @@ window.BudgetDB = {
   addCategory,
   deleteCategory,
   renameCategory,
+  listDebts,
+  findDebt,
+  totalOwed,
+  addDebt,
+  updateDebt,
+  deleteDebt,
   exportJson,
   replaceFromJson,
   mergeJson,

@@ -252,6 +252,8 @@ Applies when the device has local data with **no owner tag** (created before thi
   keyed by `yearMonth`; categories by their permanent `uid` (see "Merge rules").
 - `deleted` is present (and `true`) only on deletion records.
 - `schemaVersion` lets future changes migrate the format.
+- Since 2026-12-21 the app writes `schemaVersion: 2`, which adds `debts` and a
+  category `debtUid` (see `specs/debts.md`). Version 1 files are still read.
 
 ### SQLite changes
 - `categories` gains `uid TEXT` (unique, required) and `deleted INTEGER NOT NULL

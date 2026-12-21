@@ -40,6 +40,8 @@
     $('#incomeInput').value = '';
     ['#totalPlanned', '#totalActual', '#remaining'].forEach((s) => { $(s).textContent = 'R0'; });
     $('#savingsRate').textContent = '0%';
+    $('#debtList').innerHTML = '';
+    $('#totalOwed').textContent = 'R0';
     $('#accountEmail').textContent = '';
     hideResetWarning();
     document.querySelectorAll('.modal').forEach((m) => m.classList.add('hidden'));
