@@ -14,5 +14,5 @@
 //   http://localhost:8080               (local development)
 
 window.BudgetConfig = Object.freeze({
-  googleClientId: ''
+  googleClientId: '290597349630-v56apt3u8e0prhoo46hkrvd8q9b4bc91.apps.googleusercontent.com'
 });
