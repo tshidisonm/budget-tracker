@@ -74,6 +74,9 @@ out by hand how each month's payments change them.
   exists yet): name = the debt's name, Planned = the monthly payment, Actual = 0.
 - **Creating a month** adds one line for each active (not paid off) debt, with
   Planned = the monthly payment.
+  (Since the budget-screen refactor, a new month copies the previous one. Its
+  debt lines are copied for active debts only, with the current monthly
+  payment as Planned. See `specs/budget-screen-refactor.md`.)
 - A repayment line shows a small **Debt** tag. Its Planned and Actual are
   edited like any category. Its name follows the debt and can't be edited on the
   line.

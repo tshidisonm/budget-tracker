@@ -11,13 +11,18 @@
 // newest change wins. A category with a `debt_uid` is that debt's repayment
 // line for its month; a debt's balance is its opening balance minus the Actual
 // on all its live lines, worked out on demand and never stored.
+//
+// Groups (specs/budget-screen-refactor.md) are the user's own headings, shared
+// by all months; a category's `group_uid` puts it under one. A category can be
+// marked `paid`, which sets Actual to Planned and remembers the Actual from
+// before (`actual_before_paid`) so un-marking can restore it.
 
 const IDB_NAME = 'budget-ledger-db';
 const IDB_STORE = 'sqlite';
 const IDB_KEY = 'main';
 const IDB_OWNER_KEY = 'owner';
 
-const SUPPORTED_SCHEMA = 2; // 2 added debts; version 1 files are still read
+const SUPPORTED_SCHEMA = 3; // 2 added debts, 3 groups and paid; older files are still read
 
 const DEFAULT_CATEGORIES = [
   ['Housing (rent / room-share)', 6000, 0],
@@ -137,11 +142,28 @@ function createTables() {
       updated INTEGER NOT NULL DEFAULT 0,
       deleted INTEGER NOT NULL DEFAULT 0,
       debt_uid TEXT,
+      group_uid TEXT,
+      paid INTEGER NOT NULL DEFAULT 0,
+      actual_before_paid REAL,
       FOREIGN KEY (month_id) REFERENCES months(id) ON DELETE CASCADE
     );
     CREATE UNIQUE INDEX categories_uid ON categories(uid);
   `);
   createDebtsTable();
+  createGroupsTable();
+}
+
+function createGroupsTable() {
+  db.run(`
+    CREATE TABLE IF NOT EXISTS groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uid TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      updated INTEGER NOT NULL DEFAULT 0,
+      deleted INTEGER NOT NULL DEFAULT 0
+    );
+  `);
 }
 
 function createDebtsTable() {
@@ -184,6 +206,7 @@ async function initDb({ seedIfEmpty = true } = {}) {
 //  - `uid` and `deleted` (added with Drive JSON sync): every existing category
 //    gets a permanent uid.
 //  - `debt_uid` and the `debts` table (added with debts).
+//  - `group_uid`, `paid`, `actual_before_paid` and the `groups` table.
 function migrateSchema() {
   let changed = false;
   const monthCols = query('PRAGMA table_info(months)').map((r) => r.name);
@@ -212,6 +235,22 @@ function migrateSchema() {
   }
   if (!query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'debts'").length) {
     createDebtsTable();
+    changed = true;
+  }
+  if (!catCols.includes('group_uid')) {
+    run('ALTER TABLE categories ADD COLUMN group_uid TEXT');
+    changed = true;
+  }
+  if (!catCols.includes('paid')) {
+    run('ALTER TABLE categories ADD COLUMN paid INTEGER NOT NULL DEFAULT 0');
+    changed = true;
+  }
+  if (!catCols.includes('actual_before_paid')) {
+    run('ALTER TABLE categories ADD COLUMN actual_before_paid REAL');
+    changed = true;
+  }
+  if (!query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'groups'").length) {
+    createGroupsTable();
     changed = true;
   }
   const missing = query('SELECT id FROM categories WHERE uid IS NULL');
@@ -310,17 +349,70 @@ function listMonths() {
   return query('SELECT id, year_month, income FROM months ORDER BY year_month DESC');
 }
 
-// Returns the month, creating it with the default categories if needed.
-// `created: true` means the caller must save() and back up the change.
+// Returns the month, creating it if needed (specs/budget-screen-refactor.md,
+// "New months"): a copy of the latest earlier month — items, Planned, groups,
+// order and income, with Actual 0 and nothing paid — or, with no earlier
+// month, the default categories. Either way each active debt gets one
+// repayment line. `created: true` means the caller must save() and back up.
 function getOrCreateMonth(yearMonth) {
   const rows = query('SELECT id, year_month, income FROM months WHERE year_month = ?', [yearMonth]);
   if (rows.length) return rows[0];
-  const monthId = seedMonth(yearMonth, 20000, DEFAULT_CATEGORIES);
-  // A new month gets a repayment line for each active (not paid off) debt.
-  listDebts()
-    .filter((d) => !d.paidOff)
-    .forEach((d) => addDebtLine(monthId, d.uid, d.name, d.monthly_payment));
-  return { id: monthId, year_month: yearMonth, income: 20000, created: true };
+  const prev = query(
+    'SELECT id, income FROM months WHERE year_month < ? ORDER BY year_month DESC LIMIT 1',
+    [yearMonth]
+  )[0];
+  const activeDebts = new Map(listDebts().filter((d) => !d.paidOff).map((d) => [d.uid, d]));
+  const knownDebts = new Set(query('SELECT uid FROM debts').map((d) => d.uid));
+  const withLine = new Set();
+  let monthId;
+  let income;
+  if (prev) {
+    const ts = Date.now();
+    income = prev.income;
+    run('INSERT INTO months (year_month, income, updated) VALUES (?, ?, ?)', [yearMonth, income, ts]);
+    monthId = lastInsertId();
+    const items = query(
+      'SELECT name, planned, sort_order, debt_uid, group_uid FROM categories WHERE month_id = ? AND deleted = 0 ORDER BY sort_order, id',
+      [prev.id]
+    );
+    for (const c of items) {
+      let { name, planned } = c;
+      let debtUid = c.debt_uid;
+      if (debtUid && knownDebts.has(debtUid)) {
+        const debt = activeDebts.get(debtUid);
+        if (!debt || withLine.has(debtUid)) continue; // paid off, deleted, or already copied
+        name = debt.name;
+        planned = debt.monthly_payment;
+        withLine.add(debtUid);
+      } else {
+        debtUid = null; // an unknown debt: copy it as an ordinary item
+      }
+      run(
+        'INSERT INTO categories (month_id, uid, name, planned, actual, sort_order, updated, debt_uid, group_uid) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)',
+        [monthId, newUid(), name, planned, c.sort_order, ts, debtUid, c.group_uid]
+      );
+    }
+  } else {
+    income = 20000;
+    monthId = seedMonth(yearMonth, income, DEFAULT_CATEGORIES);
+  }
+  for (const d of activeDebts.values()) {
+    if (!withLine.has(d.uid)) addDebtLine(monthId, d.uid, d.name, d.monthly_payment, lastGroupOf(d.uid));
+  }
+  return { id: monthId, year_month: yearMonth, income, created: true };
+}
+
+// The live group of a debt's most recent line, or null.
+function lastGroupOf(debtUid) {
+  const row = query(
+    `SELECT c.group_uid FROM categories c
+       JOIN months m ON m.id = c.month_id
+       JOIN groups g ON g.uid = c.group_uid AND g.deleted = 0
+      WHERE c.debt_uid = ? AND c.deleted = 0
+      ORDER BY m.year_month DESC LIMIT 1`,
+    [debtUid]
+  )[0];
+  return row ? row.group_uid : null;
 }
 
 function findMonth(yearMonth) {
@@ -334,15 +426,19 @@ function isOpen() {
 function getMonthData(monthId) {
   const month = query('SELECT id, year_month, income FROM months WHERE id = ?', [monthId])[0];
   // `debt` is the uid of the line's debt, or null for an ordinary category
-  // (including a line whose debt was deleted or is unknown).
+  // (including a line whose debt was deleted or is unknown). `grp` is the uid
+  // of its group, or null for Other (no group, or one deleted or unknown).
   const categories = query(
-    `SELECT c.id, c.name, c.planned, c.actual, c.sort_order, d.uid AS debt
+    `SELECT c.id, c.name, c.planned, c.actual, c.sort_order, d.uid AS debt,
+            g.uid AS grp, c.paid, c.actual_before_paid
        FROM categories c
        LEFT JOIN debts d ON d.uid = c.debt_uid AND d.deleted = 0
+       LEFT JOIN groups g ON g.uid = c.group_uid AND g.deleted = 0
       WHERE c.month_id = ? AND c.deleted = 0
       ORDER BY c.sort_order, c.id`,
     [monthId]
   );
+  categories.forEach((c) => { c.paid = !!c.paid; });
   return { month, categories };
 }
 
@@ -378,16 +474,112 @@ async function renameCategory(catId, name) {
   await persist();
 }
 
+// ---- Items: edit sheet and Paid (specs/budget-screen-refactor.md) ---------
+
+function liveDebtOf(catId) {
+  return query(
+    'SELECT d.uid FROM categories c JOIN debts d ON d.uid = c.debt_uid AND d.deleted = 0 WHERE c.id = ?',
+    [catId]
+  )[0] || null;
+}
+
+// Adds an item at the end of the month. Returns its id.
+async function addItem(monthId, { name, planned, actual, groupUid }) {
+  run(
+    'INSERT INTO categories (month_id, uid, name, planned, actual, sort_order, updated, group_uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [monthId, newUid(), name, planned, actual, nextSortOrder(monthId), Date.now(), groupUid || null]
+  );
+  const id = lastInsertId();
+  await persist();
+  return id;
+}
+
+// Saves the edit sheet. A debt line keeps its name (it follows the debt).
+// The paid state is left as it is.
+async function updateItem(catId, { name, planned, actual, groupUid }) {
+  const now = Date.now();
+  if (liveDebtOf(catId)) {
+    run('UPDATE categories SET planned = ?, actual = ?, group_uid = ?, updated = ? WHERE id = ?',
+      [planned, actual, groupUid || null, now, catId]);
+  } else {
+    run('UPDATE categories SET name = ?, planned = ?, actual = ?, group_uid = ?, updated = ? WHERE id = ?',
+      [name, planned, actual, groupUid || null, now, catId]);
+  }
+  await persist();
+}
+
+// Marks an item paid: Actual becomes Planned; the old Actual is remembered.
+async function markPaid(catId) {
+  run(
+    'UPDATE categories SET actual_before_paid = actual, actual = planned, paid = 1, updated = ? WHERE id = ? AND paid = 0',
+    [Date.now(), catId]
+  );
+  await persist();
+}
+
+// Un-marks a paid item, restoring the Actual from before it was marked.
+async function markUnpaid(catId) {
+  run(
+    'UPDATE categories SET actual = COALESCE(actual_before_paid, 0), actual_before_paid = NULL, paid = 0, updated = ? WHERE id = ? AND paid = 1',
+    [Date.now(), catId]
+  );
+  await persist();
+}
+
+// ---- Groups ---------------------------------------------------------------
+
+function listGroups() {
+  return query('SELECT id, uid, name, sort_order FROM groups WHERE deleted = 0 ORDER BY sort_order, id');
+}
+
+// Adds a group at the end. Returns its uid.
+async function addGroup(name) {
+  const uid = newUid();
+  const order = query('SELECT COALESCE(MAX(sort_order), -1) AS m FROM groups WHERE deleted = 0')[0].m + 1;
+  run('INSERT INTO groups (uid, name, sort_order, updated) VALUES (?, ?, ?, ?)', [uid, name, order, Date.now()]);
+  await persist();
+  return uid;
+}
+
+async function renameGroup(uid, name) {
+  run('UPDATE groups SET name = ?, updated = ? WHERE uid = ? AND deleted = 0', [name, Date.now(), uid]);
+  await persist();
+}
+
+// Moves a group one place up (delta -1) or down (+1). Orders are renumbered
+// 0..n so they stay distinct; only rows whose order changes are stamped.
+async function moveGroup(uid, delta) {
+  const groups = listGroups();
+  const i = groups.findIndex((g) => g.uid === uid);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= groups.length) return;
+  [groups[i], groups[j]] = [groups[j], groups[i]];
+  const now = Date.now();
+  groups.forEach((g, order) => {
+    if (g.sort_order !== order) run('UPDATE groups SET sort_order = ?, updated = ? WHERE id = ?', [order, now, g.id]);
+  });
+  await persist();
+}
+
+// Deletes a group (keeping a deletion record); its items, in every month,
+// move to Other.
+async function deleteGroup(uid) {
+  const now = Date.now();
+  run('UPDATE groups SET deleted = 1, updated = ? WHERE uid = ?', [now, uid]);
+  run('UPDATE categories SET group_uid = NULL, updated = ? WHERE group_uid = ? AND deleted = 0', [now, uid]);
+  await persist();
+}
+
 // ---- Debts (specs/debts.md) ----------------------------------------------
 
 function nextSortOrder(monthId) {
   return query('SELECT COALESCE(MAX(sort_order), -1) AS m FROM categories WHERE month_id = ?', [monthId])[0].m + 1;
 }
 
-function addDebtLine(monthId, debtUid, name, planned) {
+function addDebtLine(monthId, debtUid, name, planned, groupUid = null) {
   run(
-    'INSERT INTO categories (month_id, uid, name, planned, actual, sort_order, updated, debt_uid) VALUES (?, ?, ?, ?, 0, ?, ?, ?)',
-    [monthId, newUid(), name, planned, nextSortOrder(monthId), Date.now(), debtUid]
+    'INSERT INTO categories (month_id, uid, name, planned, actual, sort_order, updated, debt_uid, group_uid) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)',
+    [monthId, newUid(), name, planned, nextSortOrder(monthId), Date.now(), debtUid, groupUid]
   );
 }
 
@@ -498,6 +690,17 @@ function validateDoc(doc) {
     );
   }
   if (!Array.isArray(doc.months)) throw new DataFormatError('invalid', 'Budget data has no months.');
+  if (doc.groups !== undefined) {
+    if (!Array.isArray(doc.groups)) throw new DataFormatError('invalid', 'Budget data has malformed groups.');
+    const groupUids = new Set();
+    for (const g of doc.groups) {
+      if (!g || typeof g.uid !== 'string' || !g.uid || typeof g.name !== 'string') {
+        throw new DataFormatError('invalid', 'Budget data has a malformed group.');
+      }
+      if (groupUids.has(g.uid)) throw new DataFormatError('invalid', 'Budget data has a duplicate group id.');
+      groupUids.add(g.uid);
+    }
+  }
   if (doc.debts !== undefined) {
     if (!Array.isArray(doc.debts)) throw new DataFormatError('invalid', 'Budget data has malformed debts.');
     const debtUids = new Set();
@@ -531,8 +734,13 @@ function num(v) {
 function exportJson() {
   const months = query('SELECT id, year_month, income, updated FROM months ORDER BY year_month');
   const cats = query(
-    'SELECT month_id, uid, name, planned, actual, sort_order, updated, deleted, debt_uid FROM categories ORDER BY sort_order, id'
+    'SELECT month_id, uid, name, planned, actual, sort_order, updated, deleted, debt_uid, group_uid, paid, actual_before_paid FROM categories ORDER BY sort_order, id'
   );
+  const groups = query('SELECT uid, name, sort_order, updated, deleted FROM groups ORDER BY sort_order, id').map((g) => {
+    const out = { uid: g.uid, name: g.name, sortOrder: g.sort_order, updated: g.updated };
+    if (g.deleted) out.deleted = true;
+    return out;
+  });
   const debts = query(
     'SELECT uid, name, opening_balance, monthly_payment, updated, deleted FROM debts ORDER BY id'
   ).map((d) => {
@@ -558,11 +766,17 @@ function exportJson() {
     };
     if (c.deleted) out.deleted = true;
     if (c.debt_uid) out.debtUid = c.debt_uid;
+    if (c.group_uid) out.groupUid = c.group_uid;
+    if (c.paid) {
+      out.paid = true;
+      out.actualBeforePaid = c.actual_before_paid === null ? 0 : c.actual_before_paid;
+    }
     byMonth.get(c.month_id)?.push(out);
   }
   return {
     schemaVersion: SUPPORTED_SCHEMA,
     exportedAt: Date.now(),
+    groups,
     debts,
     months: months.map((m) => ({
       yearMonth: m.year_month,
@@ -586,6 +800,7 @@ async function replaceFromJson(doc) {
     for (const c of m.categories) insertCategoryFromDoc(monthId, c);
   }
   for (const d of doc.debts || []) insertDebtFromDoc(d);
+  for (const g of doc.groups || []) insertGroupFromDoc(g);
   await persist();
 }
 
@@ -593,11 +808,33 @@ function debtUidOf(c) {
   return typeof c.debtUid === 'string' && c.debtUid ? c.debtUid : null;
 }
 
+function groupUidOf(c) {
+  return typeof c.groupUid === 'string' && c.groupUid ? c.groupUid : null;
+}
+
+// Paid state of a doc category: [paid 0/1, actualBeforePaid or null].
+function paidOf(c) {
+  return c.paid ? [1, num(c.actualBeforePaid)] : [0, null];
+}
+
 function insertCategoryFromDoc(monthId, c) {
+  const [paid, before] = paidOf(c);
   run(
-    'INSERT INTO categories (month_id, uid, name, planned, actual, sort_order, updated, deleted, debt_uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [monthId, c.uid, c.name, num(c.planned), num(c.actual), num(c.sortOrder), num(c.updated), c.deleted ? 1 : 0, debtUidOf(c)]
+    'INSERT INTO categories (month_id, uid, name, planned, actual, sort_order, updated, deleted, debt_uid, group_uid, paid, actual_before_paid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [monthId, c.uid, c.name, num(c.planned), num(c.actual), num(c.sortOrder), num(c.updated), c.deleted ? 1 : 0,
+      debtUidOf(c), groupUidOf(c), paid, before]
   );
+}
+
+function insertGroupFromDoc(g) {
+  run(
+    'INSERT INTO groups (uid, name, sort_order, updated, deleted) VALUES (?, ?, ?, ?, ?)',
+    [g.uid, g.name, num(g.sortOrder), num(g.updated), g.deleted ? 1 : 0]
+  );
+}
+
+function groupKey(name, sortOrder, deleted) {
+  return JSON.stringify([name, sortOrder, deleted ? 1 : 0]);
 }
 
 function insertDebtFromDoc(d) {
@@ -618,8 +855,9 @@ function remoteWins(remoteUpdated, localUpdated, remoteKey, localKey) {
   return remoteKey > localKey;
 }
 
-function catKey(name, planned, actual, sortOrder, deleted, debtUid) {
-  return JSON.stringify([name, planned, actual, sortOrder, deleted ? 1 : 0, debtUid || null]);
+function catKey(name, planned, actual, sortOrder, deleted, debtUid, groupUid, paid, before) {
+  return JSON.stringify([name, planned, actual, sortOrder, deleted ? 1 : 0, debtUid || null, groupUid || null,
+    paid ? 1 : 0, paid ? before : null]);
 }
 
 // Merges a Drive document into the local database (spec "Merge rules"):
@@ -631,7 +869,28 @@ function catKey(name, planned, actual, sortOrder, deleted, debtUid) {
 // that category's uid — so pre-update data isn't duplicated.
 async function mergeJson(doc, { adoptByName = false } = {}) {
   validateDoc(doc);
-  const stats = { monthsAdded: 0, categoriesAdded: 0, cellsUpdated: 0, debtsAdded: 0 };
+  const stats = { monthsAdded: 0, categoriesAdded: 0, cellsUpdated: 0, debtsAdded: 0, groupsAdded: 0 };
+
+  const localGroups = new Map(
+    query('SELECT id, uid, name, sort_order, updated, deleted FROM groups').map((g) => [g.uid, g])
+  );
+  for (const g of doc.groups || []) {
+    const local = localGroups.get(g.uid);
+    if (!local) {
+      insertGroupFromDoc(g);
+      stats.groupsAdded++;
+      continue;
+    }
+    const remoteKey = groupKey(g.name, num(g.sortOrder), g.deleted);
+    const localKey = groupKey(local.name, local.sort_order, local.deleted);
+    const updated = num(g.updated);
+    if (remoteKey === localKey && updated === local.updated) continue;
+    if (remoteWins(updated, local.updated, remoteKey, localKey)) {
+      run('UPDATE groups SET name = ?, sort_order = ?, updated = ?, deleted = ? WHERE id = ?',
+        [g.name, num(g.sortOrder), updated, g.deleted ? 1 : 0, local.id]);
+      stats.cellsUpdated++;
+    }
+  }
 
   const localDebts = new Map(
     query('SELECT id, uid, name, opening_balance, monthly_payment, updated, deleted FROM debts').map((d) => [d.uid, d])
@@ -677,7 +936,7 @@ async function mergeJson(doc, { adoptByName = false } = {}) {
   }
 
   const localCats = query(
-    'SELECT id, month_id, uid, name, planned, actual, sort_order, updated, deleted, debt_uid FROM categories'
+    'SELECT id, month_id, uid, name, planned, actual, sort_order, updated, deleted, debt_uid, group_uid, paid, actual_before_paid FROM categories'
   );
   const byUid = new Map(localCats.map((c) => [c.uid, c]));
 
@@ -709,14 +968,18 @@ async function mergeJson(doc, { adoptByName = false } = {}) {
         stats.categoriesAdded++;
         continue;
       }
-      const remoteKey = catKey(c.name, num(c.planned), num(c.actual), num(c.sortOrder), c.deleted, debtUidOf(c));
-      const localKey = catKey(local.name, local.planned, local.actual, local.sort_order, local.deleted, local.debt_uid);
+      const [paid, before] = paidOf(c);
+      const remoteKey = catKey(c.name, num(c.planned), num(c.actual), num(c.sortOrder), c.deleted, debtUidOf(c),
+        groupUidOf(c), paid, before);
+      const localKey = catKey(local.name, local.planned, local.actual, local.sort_order, local.deleted, local.debt_uid,
+        local.group_uid, local.paid, local.paid ? (local.actual_before_paid === null ? 0 : local.actual_before_paid) : null);
       const updated = num(c.updated);
       if (remoteKey === localKey && updated === local.updated) continue;
       if (remoteWins(updated, local.updated, remoteKey, localKey)) {
         run(
-          'UPDATE categories SET name = ?, planned = ?, actual = ?, sort_order = ?, updated = ?, deleted = ?, debt_uid = ? WHERE id = ?',
-          [c.name, num(c.planned), num(c.actual), num(c.sortOrder), updated, c.deleted ? 1 : 0, debtUidOf(c), local.id]
+          'UPDATE categories SET name = ?, planned = ?, actual = ?, sort_order = ?, updated = ?, deleted = ?, debt_uid = ?, group_uid = ?, paid = ?, actual_before_paid = ? WHERE id = ?',
+          [c.name, num(c.planned), num(c.actual), num(c.sortOrder), updated, c.deleted ? 1 : 0, debtUidOf(c),
+            groupUidOf(c), paid, before, local.id]
         );
         stats.cellsUpdated++;
       }
@@ -724,7 +987,7 @@ async function mergeJson(doc, { adoptByName = false } = {}) {
   }
 
   await persist();
-  stats.changed = stats.monthsAdded + stats.categoriesAdded + stats.cellsUpdated + stats.debtsAdded > 0;
+  stats.changed = stats.monthsAdded + stats.categoriesAdded + stats.cellsUpdated + stats.debtsAdded + stats.groupsAdded > 0;
   return stats;
 }
 
@@ -849,6 +1112,15 @@ window.BudgetDB = {
   addCategory,
   deleteCategory,
   renameCategory,
+  addItem,
+  updateItem,
+  markPaid,
+  markUnpaid,
+  listGroups,
+  addGroup,
+  renameGroup,
+  moveGroup,
+  deleteGroup,
   listDebts,
   findDebt,
   totalOwed,

@@ -254,6 +254,9 @@ Applies when the device has local data with **no owner tag** (created before thi
 - `schemaVersion` lets future changes migrate the format.
 - Since 2026-12-21 the app writes `schemaVersion: 2`, which adds `debts` and a
   category `debtUid` (see `specs/debts.md`). Version 1 files are still read.
+- Version 3 adds `groups` and the category fields `groupUid`, `paid` and
+  `actualBeforePaid` (see `specs/budget-screen-refactor.md`). Versions 1 and 2
+  are still read.
 
 ### SQLite changes
 - `categories` gains `uid TEXT` (unique, required) and `deleted INTEGER NOT NULL

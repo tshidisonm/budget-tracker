@@ -1,6 +1,8 @@
-// app.js — the budget screen: rendering and editing. It runs only after the
-// session controller (session.js) has unlocked the app; backups go through
-// sync.js after every change.
+// app.js — the budget screen: rendering, Paid, month navigation and the
+// Budget / Debts switch. It runs only after the session controller
+// (session.js) has unlocked the app; backups go through sync.js after every
+// change. The item and group sheets live in items.js, the Debts tab in
+// debts.js. Layout and behaviour: specs/budget-screen-refactor.md.
 
 let state = {
   monthId: null,
@@ -10,9 +12,12 @@ let wired = false;
 
 const $ = (sel) => document.querySelector(sel);
 
+const LONG_PRESS_MS = 500;
+
 function fmtR(n) {
   const v = Number(n) || 0;
-  return 'R' + v.toLocaleString('en-ZA', { maximumFractionDigits: 0 });
+  const s = Math.abs(v).toLocaleString('en-ZA', { maximumFractionDigits: 2 });
+  return (v < 0 ? '−R' : 'R') + s;
 }
 
 function showToast(msg) {
@@ -53,13 +58,13 @@ async function loadMonth(monthId) {
   state.monthId = month.id;
   state.yearMonth = month.year_month;
   $('#incomeInput').value = month.income;
-  renderCategories(categories);
+  renderItems(categories);
   recalcSummary(month.income, categories);
   window.DebtsView.render();
   await refreshMonthSelector();
 }
 
-// Opens a month, creating it (with the default categories) if needed. A new
+// Opens a month, creating it (a copy of the previous month) if needed. A new
 // month is a change: it is saved and backed up.
 async function openMonth(yearMonth) {
   const m = window.BudgetDB.getOrCreateMonth(yearMonth);
@@ -70,33 +75,76 @@ async function openMonth(yearMonth) {
   await loadMonth(m.id);
 }
 
-function renderCategories(categories) {
-  const body = $('#ledgerBody');
-  body.innerHTML = '';
-  categories.forEach((cat) => {
-    const tr = document.createElement('tr');
-    tr.dataset.id = cat.id;
-    // A debt's repayment line: its name follows the debt (specs/debts.md).
-    const nameCell = cat.debt
-      ? `<div class="name-wrap"><input class="cat-name-input" value="${escapeHtml(cat.name)}" readonly
-           title="Rename it on the Debts tab" /><span class="debt-tag">Debt</span></div>`
-      : `<input class="cat-name-input" value="${escapeHtml(cat.name)}" />`;
-    tr.innerHTML = `
-      <td class="col-name">${nameCell}</td>
-      <td class="col-amount"><input class="cat-amount-input" type="number" inputmode="decimal" data-field="planned" value="${cat.planned}" /></td>
-      <td class="col-amount"><input class="cat-amount-input" type="number" inputmode="decimal" data-field="actual" value="${cat.actual}" /></td>
-      <td class="col-action"><button class="row-delete" aria-label="Delete category">✕</button></td>
-    `;
-    body.appendChild(tr);
-  });
+// ---------------- The list ----------------
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
 }
 
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+// The amount shown on a row: Planned, or "R1 200 of R2 000" once something
+// has been paid towards an unpaid item.
+function rowAmount(c) {
+  const actual = Number(c.actual) || 0;
+  if (!c.paid && actual > 0) return `${fmtR(actual)} of ${fmtR(c.planned)}`;
+  return fmtR(c.planned);
+}
+
+function renderRow(c) {
+  const li = el('li', 'item' + (c.paid ? ' paid' : ''));
+  li.dataset.id = c.id;
+
+  const main = el('button', 'item-main');
+  main.type = 'button';
+  main.setAttribute('aria-label', `${c.name}, ${rowAmount(c)}${c.paid ? ', paid' : ''}. Edit`);
+  const nameWrap = el('span', 'item-name-wrap');
+  nameWrap.appendChild(el('span', 'item-name', c.name));
+  if (c.debt) nameWrap.appendChild(el('span', 'debt-tag', 'Debt'));
+  main.append(nameWrap, el('span', 'item-amount', rowAmount(c)));
+
+  const check = el('button', 'paid-btn');
+  check.type = 'button';
+  check.setAttribute('aria-pressed', String(c.paid));
+  check.setAttribute('aria-label', c.paid ? `${c.name} is paid. Mark as not paid` : `Mark ${c.name} as paid`);
+  check.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>';
+
+  li.append(main, check);
+  return li;
+}
+
+// Groups in their order, then Other. The Other heading is shown only when
+// there are other groups, so a budget without groups is a plain list.
+function renderItems(categories) {
+  const body = $('#ledgerBody');
+  body.innerHTML = '';
+  const groups = window.BudgetDB.listGroups();
+  const sections = groups.map((g) => ({ uid: g.uid, name: g.name, items: [] }));
+  const byUid = new Map(sections.map((s) => [s.uid, s]));
+  const other = { uid: null, name: 'Other', items: [] };
+  categories.forEach((c) => (byUid.get(c.grp) || other).items.push(c));
+  if (other.items.length || !sections.length) sections.push(other);
+
+  sections.forEach((sec) => {
+    const wrap = el('section', 'group');
+    if (sections.length > 1 || sec.uid) {
+      const subtotal = sec.items.reduce((s, c) => s + Number(c.planned), 0);
+      const head = el(sec.uid ? 'button' : 'div', 'group-head');
+      if (sec.uid) {
+        head.type = 'button';
+        head.dataset.group = sec.uid;
+        head.setAttribute('aria-label', `${sec.name} group, ${fmtR(subtotal)}. Edit group`);
+      }
+      head.append(el('span', 'group-name', sec.name), el('span', 'group-total', fmtR(subtotal)));
+      wrap.appendChild(head);
+    }
+    const ul = el('ul', 'items');
+    sec.items.forEach((c) => ul.appendChild(renderRow(c)));
+    if (!sec.items.length) ul.appendChild(el('li', 'group-empty', 'No items in this group this month.'));
+    wrap.appendChild(ul);
+    body.appendChild(wrap);
+  });
 }
 
 function recalcSummary(income, categories) {
@@ -109,23 +157,158 @@ function recalcSummary(income, categories) {
   $('#totalPlanned').textContent = fmtR(totalPlanned);
   $('#totalActual').textContent = fmtR(totalActual);
   const remainingEl = $('#remaining');
-  remainingEl.textContent = fmtR(remaining);
-  remainingEl.parentElement.classList.toggle('negative', remaining < 0);
+  const noIncome = !(Number(income) > 0);
+  remainingEl.textContent = noIncome ? 'Add your income' : fmtR(remaining);
+  remainingEl.classList.toggle('prompt', noIncome);
+  remainingEl.parentElement.classList.toggle('negative', !noIncome && remaining < 0);
   $('#savingsRate').textContent = (savingsRate * 100).toFixed(1) + '%';
 }
 
-function afterDataChange() {
-  const { month, categories } = window.BudgetDB.getMonthData(state.monthId);
-  recalcSummary(month.income, categories);
-  window.DebtsView.render(); // an Actual on a repayment line changes a balance
-  window.Sync.schedule();
+function findItem(id) {
+  if (state.monthId === null) return null;
+  return window.BudgetDB.getMonthData(state.monthId).categories.find((c) => c.id === id) || null;
 }
 
-// After a debt is added, edited or deleted: its lines may have changed.
-async function afterDebtChange() {
+// Re-renders the month after a change and schedules a backup.
+async function afterDataChange() {
   if (state.monthId !== null) await loadMonth(state.monthId);
   else window.DebtsView.render();
   window.Sync.schedule();
+}
+
+// ---------------- Paid ----------------
+
+async function markPaid(id) {
+  await window.BudgetDB.markPaid(id);
+  await afterDataChange();
+}
+
+let unpaidTarget = null;
+
+// "Mark Rent as not paid?" — from a long-press on a paid row or a tap on its
+// filled check.
+function askUnpaid(id) {
+  const c = findItem(id);
+  if (!c || !c.paid) return;
+  unpaidTarget = id;
+  $('#unpaidTitle').textContent = `Mark ${c.name} as not paid?`;
+  const before = c.actual_before_paid === null ? 0 : c.actual_before_paid;
+  $('#unpaidText').textContent = `Its Actual amount goes back to ${fmtR(before)}.`;
+  $('#unpaidModal').classList.remove('hidden');
+  $('#keepPaidBtn').focus();
+}
+
+function closeUnpaid() {
+  unpaidTarget = null;
+  $('#unpaidModal').classList.add('hidden');
+  runPendingRerender();
+}
+
+// Long-press on a paid row. A press that moves (scrolling) or ends early is
+// an ordinary tap; a completed long-press swallows the click that follows.
+let press = null;
+let swallowClick = false;
+
+function startPress(e) {
+  const li = e.target.closest('.item.paid');
+  if (!li || e.button > 0) return;
+  swallowClick = false;
+  press = {
+    x: e.clientX,
+    y: e.clientY,
+    timer: setTimeout(() => {
+      press = null;
+      swallowClick = true;
+      if (navigator.vibrate) navigator.vibrate(10);
+      askUnpaid(Number(li.dataset.id));
+    }, LONG_PRESS_MS)
+  };
+}
+
+function cancelPress(e) {
+  if (!press) return;
+  if (e && e.type === 'pointermove' && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 10) return;
+  clearTimeout(press.timer);
+  press = null;
+}
+
+// ---------------- Event wiring ----------------
+
+function wireEvents() {
+  $('#budgetTab').addEventListener('click', () => setView('budget'));
+  $('#debtsTab').addEventListener('click', () => setView('debts'));
+  window.DebtsView.wire(afterDataChange);
+  window.ItemSheets.wire({
+    changed: afterDataChange,
+    monthId: () => state.monthId,
+    findItem,
+    closed: runPendingRerender
+  });
+
+  $('#incomeToggle').addEventListener('click', () => {
+    const hidden = !document.querySelector('.side').classList.contains('masked');
+    setIncomeHidden(hidden);
+    if (!hidden) $('#incomeInput').focus();
+  });
+
+  $('#incomeInput').addEventListener('change', async (e) => {
+    await window.BudgetDB.updateIncome(state.monthId, parseFloat(e.target.value) || 0);
+    const { month, categories } = window.BudgetDB.getMonthData(state.monthId);
+    recalcSummary(month.income, categories);
+    window.Sync.schedule();
+  });
+
+  const list = $('#ledgerBody');
+  list.addEventListener('click', (e) => {
+    if (swallowClick) {
+      swallowClick = false;
+      return;
+    }
+    const head = e.target.closest('.group-head[data-group]');
+    if (head) {
+      window.ItemSheets.openGroup(head.dataset.group);
+      return;
+    }
+    const li = e.target.closest('.item');
+    if (!li) return;
+    const id = Number(li.dataset.id);
+    if (e.target.closest('.paid-btn')) {
+      if (li.classList.contains('paid')) askUnpaid(id);
+      else markPaid(id);
+    } else if (e.target.closest('.item-main')) {
+      window.ItemSheets.openItem(id);
+    }
+  });
+  list.addEventListener('pointerdown', startPress);
+  list.addEventListener('pointermove', cancelPress);
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => list.addEventListener(t, cancelPress));
+  // No context menu on a long-press (text selection is off in the CSS).
+  list.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.item')) e.preventDefault();
+  });
+
+  $('#markUnpaidBtn').addEventListener('click', async () => {
+    const id = unpaidTarget;
+    closeUnpaid();
+    if (id !== null) {
+      await window.BudgetDB.markUnpaid(id);
+      await afterDataChange();
+    }
+  });
+  $('#keepPaidBtn').addEventListener('click', closeUnpaid);
+
+  $('#addCategoryBtn').addEventListener('click', () => window.ItemSheets.openItem(null));
+
+  $('#monthSelect').addEventListener('change', (e) => loadMonth(Number(e.target.value)));
+  $('#prevMonth').addEventListener('click', () => openMonth(shiftYearMonth(state.yearMonth, -1)));
+  $('#nextMonth').addEventListener('click', () => openMonth(shiftYearMonth(state.yearMonth, 1)));
+
+  $('#settingsBtn').addEventListener('click', () => {
+    const last = window.DriveBackup.lastSync();
+    $('#lastSyncNote').textContent = last ? 'Last backed up: ' + new Date(last).toLocaleString('en-ZA') : 'Not backed up yet.';
+    $('#settingsModal').classList.remove('hidden');
+  });
+  $('#closeSettingsBtn').addEventListener('click', () => $('#settingsModal').classList.add('hidden'));
 }
 
 // 'budget' or 'debts'.
@@ -140,69 +323,6 @@ function setView(view) {
   if (debts) window.DebtsView.render();
 }
 
-// ---------------- Event wiring ----------------
-
-function wireEvents() {
-  $('#budgetTab').addEventListener('click', () => setView('budget'));
-  $('#debtsTab').addEventListener('click', () => setView('debts'));
-  window.DebtsView.wire(afterDebtChange);
-
-  $('#incomeToggle').addEventListener('click', () => {
-    const hidden = !document.querySelector('.side').classList.contains('masked');
-    setIncomeHidden(hidden);
-    if (!hidden) $('#incomeInput').focus();
-  });
-
-  $('#incomeInput').addEventListener('change', async (e) => {
-    await window.BudgetDB.updateIncome(state.monthId, parseFloat(e.target.value) || 0);
-    afterDataChange();
-  });
-
-  $('#ledgerBody').addEventListener('change', async (e) => {
-    const tr = e.target.closest('tr');
-    if (!tr) return;
-    const catId = Number(tr.dataset.id);
-    if (e.target.classList.contains('cat-amount-input')) {
-      const field = e.target.dataset.field;
-      await window.BudgetDB.updateCategory(catId, field, parseFloat(e.target.value) || 0);
-      afterDataChange();
-    } else if (e.target.classList.contains('cat-name-input') && !e.target.readOnly) {
-      await window.BudgetDB.renameCategory(catId, e.target.value.trim() || 'Untitled');
-      afterDataChange();
-    }
-  });
-
-  $('#ledgerBody').addEventListener('click', async (e) => {
-    if (e.target.classList.contains('row-delete')) {
-      const tr = e.target.closest('tr');
-      const catId = Number(tr.dataset.id);
-      await window.BudgetDB.deleteCategory(catId);
-      tr.remove();
-      afterDataChange();
-    }
-  });
-
-  $('#addCategoryBtn').addEventListener('click', async () => {
-    await window.BudgetDB.addCategory(state.monthId, 'New category');
-    const { categories } = window.BudgetDB.getMonthData(state.monthId);
-    renderCategories(categories);
-    afterDataChange();
-  });
-
-  $('#monthSelect').addEventListener('change', (e) => loadMonth(Number(e.target.value)));
-
-  $('#prevMonth').addEventListener('click', () => openMonth(shiftYearMonth(state.yearMonth, -1)));
-  $('#nextMonth').addEventListener('click', () => openMonth(shiftYearMonth(state.yearMonth, 1)));
-  $('#newMonthBtn').addEventListener('click', () => openMonth(shiftYearMonth(state.yearMonth, 1)));
-
-  $('#settingsBtn').addEventListener('click', () => {
-    const last = window.DriveBackup.lastSync();
-    $('#lastSyncNote').textContent = last ? 'Last backed up: ' + new Date(last).toLocaleString('en-ZA') : 'Not backed up yet.';
-    $('#settingsModal').classList.remove('hidden');
-  });
-  $('#closeSettingsBtn').addEventListener('click', () => $('#settingsModal').classList.add('hidden'));
-}
-
 // ---------------- Called by the session controller ----------------
 
 // Shows the budget, opening the current month (created if needed).
@@ -214,16 +334,17 @@ async function start() {
   await openMonth(window.BudgetDB.currentYearMonth());
 }
 
-// True while the user is typing in one of the budget's fields.
+// True while the user is typing in the budget or has a sheet open.
 function isEditing() {
-  const el = document.activeElement;
-  return !!el && el.tagName === 'INPUT' && $('#app').contains(el);
+  const a = document.activeElement;
+  if (a && a.tagName === 'INPUT' && $('#app').contains(a)) return true;
+  return !!document.querySelector('.modal:not(.hidden)');
 }
 
 // Re-renders after data changed underneath the screen (a merge from Drive).
 // Keeps the month on screen if it still exists; local ids survive merges.
-// While the user is typing, waits until they leave the field, so a merge
-// never replaces what they're in the middle of entering.
+// While the user is typing or has a sheet open, waits until they finish, so a
+// merge never replaces what they're in the middle of entering.
 async function rerender() {
   if (window.Gate.isLocked() || !window.BudgetDB.isOpen() || state.yearMonth === null) return;
   if (isEditing()) {
@@ -237,18 +358,22 @@ async function rerender() {
 }
 
 let pendingRerender = false;
-document.addEventListener('focusout', () => {
-  // focusout fires before focus moves on; check once it has.
+function runPendingRerender() {
+  // Runs once focus has settled (focusout fires before focus moves on).
   setTimeout(() => {
     if (pendingRerender && !isEditing()) rerender();
   }, 0);
-});
+}
+document.addEventListener('focusout', runPendingRerender);
 
 function reset() {
   state = { monthId: null, yearMonth: null };
   pendingRerender = false;
+  unpaidTarget = null;
+  cancelPress();
   setIncomeHidden(true);
   window.DebtsView.clear();
+  window.ItemSheets.clear();
   setView('budget');
 }
 
@@ -263,4 +388,4 @@ function setIncomeHidden(hidden) {
   btn.setAttribute('aria-pressed', String(!hidden));
 }
 
-window.App = { start, rerender, reset, showToast };
+window.App = { start, rerender, reset, showToast, fmtR };

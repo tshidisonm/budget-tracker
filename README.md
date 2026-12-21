@@ -28,13 +28,14 @@ pin.js            – app PIN: hashing, wrong-attempt lockout, Forgot PIN reset
 sync.js           – backs up to budget_data.json in Drive after every change
 drive.js          – Google sign-in (Google Identity Services) and Drive REST calls
 db.js             – SQLite (sql.js) + IndexedDB storage, JSON export/merge
-app.js            – budget screen: rendering, editing, Budget / Debts switch
+app.js            – budget screen: grouped item list, Paid, months, Budget / Debts switch
+items.js          – the item edit sheet and the group sheet
 debts.js          – Debts tab and the add/edit debt form
 sw.js             – service worker (caches the app so it opens offline)
 manifest.json     – PWA manifest
 sql-wasm.js/.wasm – the SQLite WebAssembly engine (self-hosted, no CDN)
 icons/            – app icons
-specs/            – specs: sign-in + Drive storage (with its plan), debts
+specs/            – specs: sign-in + Drive storage (with its plan), debts, budget screen
 ```
 
 ## 1. Create a Google Client ID (required, ~5 minutes)
@@ -112,6 +113,18 @@ copies pick up the new version.
 - **Google session expiry:** Google sign-ins last about an hour. If the app
   can't renew it quietly (browsers often block this), it locks and asks you to
   sign in again. Your data is kept.
+- **Budget list:** tap an item's round **✓** when you've paid it. Its Actual
+  becomes its Planned amount and the row greys out. To undo, press and hold
+  the row (or tap the filled ✓) and choose **Mark as not paid**. Tap an item to
+  edit its name, amounts or group, or to delete it. **+ Add item** is at the
+  bottom.
+- **Groups:** choose **+ New group…** in an item's sheet to make one (for
+  example "Fixed bills" or "Car"). Each group gets a heading with its subtotal.
+  Tap a heading to rename, move or delete the group. Items without a group are
+  under **Other**.
+- **New months** copy the month before: same items, Planned amounts, groups
+  and income, with nothing paid yet. Use **›** to go to (or create) the next
+  month.
 - **Income is hidden** until you tap **Show** next to it; Remaining is hidden
   with it. Both are hidden again whenever the app locks.
 - **Debts:** open the **Debts** tab and tap **+ Add debt** (name, current
@@ -148,8 +161,11 @@ you no longer need it. The manual CSV export/import buttons have been removed.
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "exportedAt": 1766140800000,
+  "groups": [
+    { "uid": "5e0c2a91-…", "name": "Fixed bills", "sortOrder": 0, "updated": 1766140800000 }
+  ],
   "debts": [
     { "uid": "c0a8e7d2-…", "name": "Car loan", "openingBalance": 85000,
       "monthlyPayment": 3500, "updated": 1766140800000 }
@@ -161,7 +177,8 @@ you no longer need it. The manual CSV export/import buttons have been removed.
       "updated": 1766140800000,
       "categories": [
         { "uid": "3f2b9c1e-…", "name": "Rent", "planned": 7000, "actual": 7000,
-          "sortOrder": 0, "updated": 1766140800000 },
+          "sortOrder": 0, "updated": 1766140800000, "groupUid": "5e0c2a91-…",
+          "paid": true, "actualBeforePaid": 0 },
         { "uid": "a91d0e57-…", "name": "Gym", "planned": 0, "actual": 0,
           "sortOrder": 1, "updated": 1766141000000, "deleted": true },
         { "uid": "6d1f4b2a-…", "name": "Car loan", "planned": 3500, "actual": 3500,
@@ -176,7 +193,10 @@ Each category has a permanent `uid`. Deleted categories stay as records with
 `"deleted": true`, so a delete syncs to your other devices instead of coming
 back. Debts work the same way. A repayment line carries its debt's `debtUid`,
 and a debt's balance is `openingBalance` minus the `actual` on its lines, so
-it is never stored. Format 2 added debts; older format-1 files load fine. If the file can't be read, or was written by a newer version of the app,
+it is never stored. Groups work the same way, and a paid item keeps the Actual
+from before it was marked (`actualBeforePaid`) so un-marking can restore it.
+Format 2 added debts and format 3 added groups and Paid. Older files load
+fine. If the file can't be read, or was written by a newer version of the app,
 the app shows an error and never overwrites it.
 
 **`budget_pin.json`** — a salted hash of your PIN (PBKDF2-SHA-256), never the

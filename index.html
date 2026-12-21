@@ -129,28 +129,18 @@
   <main>
     <div id="budgetView" role="tabpanel" aria-labelledby="budgetTab">
     <section class="month-bar">
-      <button id="prevMonth" class="icon-btn" aria-label="Previous month">←</button>
+      <button id="prevMonth" class="icon-btn" aria-label="Previous month">‹</button>
       <div class="month-label">
-        <select id="monthSelect" aria-label="Select month"></select>
+        <select id="monthSelect" aria-label="Choose a month"></select>
       </div>
-      <button id="nextMonth" class="icon-btn" aria-label="Next month">→</button>
-      <button id="newMonthBtn" class="link-btn">+ New month</button>
+      <button id="nextMonth" class="icon-btn" aria-label="Next month">›</button>
     </section>
 
     <div class="layout">
       <section class="ledger-card">
-        <table class="ledger" id="ledgerTable">
-          <thead>
-            <tr>
-              <th class="col-name">Category</th>
-              <th class="col-amount">Planned</th>
-              <th class="col-amount">Actual</th>
-              <th class="col-action"></th>
-            </tr>
-          </thead>
-          <tbody id="ledgerBody"></tbody>
-        </table>
-        <button id="addCategoryBtn" class="link-btn add-row">+ Add category</button>
+        <!-- Items under their group headings; rendered by app.js -->
+        <div id="ledgerBody" class="item-list"></div>
+        <button id="addCategoryBtn" class="link-btn add-row">+ Add item</button>
       </section>
 
       <aside class="side masked">
@@ -227,6 +217,84 @@
   </div>
 </div>
 
+<div id="itemModal" class="modal hidden">
+  <div class="modal-card">
+    <h2 id="itemModalTitle">Edit item</h2>
+    <form id="itemForm" novalidate>
+      <label for="itemNameInput">Name</label>
+      <input id="itemNameInput" type="text" maxlength="60" autocomplete="off" />
+      <p id="itemNameNote" class="field-note" hidden>Rename it on the Debts tab.</p>
+      <div class="field-pair">
+        <div>
+          <label for="itemPlannedInput">Planned (R)</label>
+          <input id="itemPlannedInput" type="number" inputmode="decimal" step="0.01" min="0" />
+        </div>
+        <div>
+          <label for="itemActualInput">Actual (R)</label>
+          <input id="itemActualInput" type="number" inputmode="decimal" step="0.01" min="0" />
+        </div>
+      </div>
+      <label for="itemGroupSelect">Group</label>
+      <select id="itemGroupSelect"></select>
+      <div id="newGroupField" hidden>
+        <label for="newGroupInput">New group name</label>
+        <input id="newGroupInput" type="text" maxlength="40" autocomplete="off" />
+      </div>
+      <p class="gate-error" id="itemError" role="alert"></p>
+      <div class="modal-actions">
+        <button type="submit" class="primary-btn">Save</button>
+        <button type="button" id="cancelItemBtn" class="link-btn">Cancel</button>
+        <button type="button" id="deleteItemBtn" class="link-btn danger-link" hidden>Delete item</button>
+      </div>
+      <div id="deleteItemConfirm" class="delete-confirm" hidden>
+        <p id="deleteItemText"></p>
+        <div class="modal-actions">
+          <button type="button" id="confirmDeleteItemBtn" class="primary-btn danger-btn">Delete</button>
+          <button type="button" id="keepItemBtn" class="link-btn">Keep it</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="groupModal" class="modal hidden">
+  <div class="modal-card">
+    <h2>Edit group</h2>
+    <form id="groupForm" novalidate>
+      <label for="groupNameInput">Name</label>
+      <input id="groupNameInput" type="text" maxlength="40" autocomplete="off" />
+      <p class="gate-error" id="groupError" role="alert"></p>
+      <div class="modal-actions">
+        <button type="submit" class="primary-btn">Save</button>
+        <button type="button" id="moveGroupUpBtn" class="ghost-btn">Move up</button>
+        <button type="button" id="moveGroupDownBtn" class="ghost-btn">Move down</button>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="cancelGroupBtn" class="link-btn">Cancel</button>
+        <button type="button" id="deleteGroupBtn" class="link-btn danger-link">Delete group</button>
+      </div>
+      <div id="deleteGroupConfirm" class="delete-confirm" hidden>
+        <p id="deleteGroupText"></p>
+        <div class="modal-actions">
+          <button type="button" id="confirmDeleteGroupBtn" class="primary-btn danger-btn">Delete</button>
+          <button type="button" id="keepGroupBtn" class="link-btn">Keep it</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="unpaidModal" class="modal hidden" role="alertdialog" aria-labelledby="unpaidTitle" aria-describedby="unpaidText">
+  <div class="modal-card">
+    <h2 id="unpaidTitle"></h2>
+    <p id="unpaidText" class="modal-help"></p>
+    <div class="modal-actions">
+      <button type="button" id="markUnpaidBtn" class="primary-btn">Mark as not paid</button>
+      <button type="button" id="keepPaidBtn" class="link-btn">Keep as paid</button>
+    </div>
+  </div>
+</div>
+
 <div id="debtModal" class="modal hidden">
   <div class="modal-card">
     <h2 id="debtModalTitle">Add debt</h2>
@@ -284,6 +352,7 @@
 <script src="gate.js"></script>
 <script src="sync.js"></script>
 <script src="debts.js"></script>
+<script src="items.js"></script>
 <script src="app.js"></script>
 <script src="session.js"></script>
 </body>

@@ -116,17 +116,21 @@ main {
   align-items: center;
   gap: 10px;
 }
-.month-label { flex: 1; }
+.month-label { flex: 1; text-align: center; }
 #monthSelect {
-  width: 100%;
-  padding: 10px 12px;
+  max-width: 100%;
+  padding: 8px 12px;
   border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  font-size: 17px;
-  font-weight: 600;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 18px;
+  font-weight: 650;
   color: var(--text);
+  text-align: center;
+  text-align-last: center;
+  cursor: pointer;
 }
+#monthSelect:hover { border-color: var(--line); background: var(--surface); }
 
 .layout {
   display: grid;
@@ -148,61 +152,107 @@ main {
   box-shadow: var(--shadow);
 }
 
-/* ---------- Ledger table ---------- */
-.ledger-card { padding: 20px 20px 14px; }
-.ledger { width: 100%; border-collapse: collapse; }
-.ledger thead th {
+/* ---------- Item list (specs/budget-screen-refactor.md) ---------- */
+.ledger-card { padding: 8px 16px 12px; }
+.item-list { display: flex; flex-direction: column; }
+.group + .group { margin-top: 6px; }
+.group-head {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 14px 4px 8px;
+  border: none;
+  border-bottom: 1px solid var(--line-strong);
+  background: none;
+  font: inherit;
+  color: var(--text-soft);
   text-align: left;
-  font-size: 11px;
-  font-weight: 600;
+}
+button.group-head { cursor: pointer; }
+button.group-head:hover .group-name { color: var(--text); }
+.group-name {
+  font-size: 12px;
+  font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--text-soft);
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--line-strong);
 }
-.ledger .col-amount { text-align: right; }
-.ledger .col-action { width: 40px; }
-.ledger tbody tr { border-bottom: 1px solid var(--line); }
-.ledger tbody tr:last-child { border-bottom: none; }
-.ledger td { padding: 10px 0; vertical-align: middle; }
+.group-total { font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.items { list-style: none; margin: 0; padding: 0; }
+.group-empty { padding: 12px 4px; font-size: 13px; color: var(--text-soft); }
 
-.cat-name-input, .cat-amount-input {
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.items .item:last-child { border-bottom: none; }
+.item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 4px;
   border: none;
-  background: transparent;
-  font-family: var(--font);
-  font-size: 15px;
-  color: var(--text);
-  width: 100%;
-  padding: 8px;
-  border-radius: 8px;
-  -webkit-appearance: none;
-}
-.cat-amount-input {
-  font-family: var(--mono);
-  text-align: right;
-  padding-right: 6px;
-}
-.cat-name-input:hover, .cat-amount-input:hover { background: var(--bg); }
-.cat-name-input:focus, .cat-amount-input:focus {
-  outline: none;
-  background: var(--accent-soft);
-}
-.row-delete {
   background: none;
-  border: none;
-  color: var(--text-soft);
+  font: inherit;
+  color: var(--text);
+  text-align: left;
   cursor: pointer;
-  width: 34px;
-  height: 34px;
-  font-size: 15px;
   border-radius: 8px;
+}
+.item-main:hover { background: var(--bg); }
+.item-name-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.item-name { font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
+.item-amount {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+.paid-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border-radius: 50%;
 }
-.row-delete:hover { color: var(--alert); background: var(--alert-soft); }
-.add-row { padding-top: 8px; }
+.paid-btn svg {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  fill: none;
+  stroke: transparent;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  padding: 4px;
+  box-sizing: border-box;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.paid-btn:hover svg { border-color: var(--text-soft); stroke: var(--line-strong); }
+.item.paid .paid-btn svg { background: var(--accent); border-color: var(--accent); stroke: var(--surface); }
+.item.paid .item-name,
+.item.paid .item-amount { color: var(--text-soft); }
+.item.paid .item-name { text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.add-row { padding-top: 12px; }
 
 /* ---------- Income ---------- */
 .income-card { padding: 20px; }
@@ -431,10 +481,6 @@ footer p {
 #budgetView[hidden], #debtsView[hidden] { display: none; }
 
 /* ---------- Debt repayment lines ---------- */
-.name-wrap { display: flex; align-items: center; gap: 6px; }
-.cat-name-input[readonly] { cursor: default; }
-.cat-name-input[readonly]:hover,
-.cat-name-input[readonly]:focus { background: transparent; }
 .debt-tag {
   flex: none;
   font-size: 10px;
@@ -523,6 +569,24 @@ footer p {
 }
 .delete-confirm[hidden] { display: none; }
 .delete-confirm p { margin: 0; }
+
+/* ---------- Item sheet ---------- */
+.field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.modal-card select {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 15px;
+  color: var(--text);
+}
+#itemForm input[type="text"], #groupForm input[type="text"] { font-family: var(--font); font-size: 15px; }
+#itemNameInput[readonly] { background: var(--bg); color: var(--text-soft); }
+.field-note { font-size: 12px; color: var(--text-soft); margin: 6px 0 0; }
+.field-note[hidden], #newGroupField[hidden] { display: none; }
+.ghost-btn:disabled { opacity: 0.4; cursor: default; }
+#remaining.prompt { font-family: var(--font); font-size: 13px; font-weight: 600; color: var(--text-soft); }
 
 /* ---------- Toast ---------- */
 .toast {
