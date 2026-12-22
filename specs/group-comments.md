@@ -6,7 +6,7 @@
 Any group on the Budget screen, including Other, can have a comment for one
 month, such as "Rent went up by R500 this month". The comment shows as a grey
 line under the group heading. You add or edit it from the group sheet, which
-opens when you tap the heading.
+opens from the heading's ✎ button.
 
 ## Problem
 There's nowhere to note why a group looks different in a given month, such as a
@@ -30,7 +30,7 @@ for that, because they are copied into every new month.
 |---|---|
 | Scope | Per group, per month |
 | Display | Always-visible grey text under the heading |
-| Editing | In the group sheet (tap the heading) |
+| Editing | In the group sheet (the heading's ✎ button) |
 | Other | Can have a comment, through a sheet that only has the comment field |
 | New months | Comments are not copied |
 
@@ -46,7 +46,7 @@ for that, because they are copied into every new month.
     the rename field that shows the current comment.
   - Saving the sheet saves the comment as well as the name.
 - **Other:**
-  - When Other's heading is visible (that is, when you have groups), tapping it
+  - When Other's heading is visible (that is, when you have groups), tapping its ✎
     opens a sheet titled "Other". The sheet has only the comment box, Save and
     Cancel. It has no rename, move or delete.
   - When there are no groups, the list is flat with no Other heading, so there
@@ -90,7 +90,7 @@ for that, because they are copied into every new month.
 - Service worker cache bump.
 
 ## Acceptance criteria
-1. Given a group, when I tap its heading, type a comment and save, then the
+1. Given a group, when I tap its heading's ✎, type a comment and save, then the
    comment shows under that heading for this month only.
 2. Given a comment on Housing in December, when I switch to January, then
    Housing shows no comment there.

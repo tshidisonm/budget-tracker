@@ -158,21 +158,59 @@ main {
 .group + .group { margin-top: 6px; }
 .group-head {
   display: flex;
-  width: 100%;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  padding: 14px 4px 8px;
-  border: none;
+  align-items: center;
   border-bottom: 1px solid var(--line-strong);
+  color: var(--text-soft);
+}
+.group-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 4px 8px 0;
+  border: none;
   background: none;
   font: inherit;
-  color: var(--text-soft);
+  color: inherit;
   text-align: left;
+  cursor: pointer;
 }
-button.group-head { cursor: pointer; }
-button.group-head:hover .group-name { color: var(--text); }
+.group-toggle:hover .group-name { color: var(--text); }
+.group-toggle svg,
+.group-edit svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.group-toggle svg { transition: transform 0.15s ease; }
+.group.collapsed .group-toggle svg { transform: rotate(-90deg); }
+.group-toggle .group-total { margin-left: auto; }
+.group-paid { font-size: 12px; white-space: nowrap; }
+.group-edit {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: 4px -6px 0 4px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.group-edit:hover { color: var(--text); background: var(--accent-soft); }
+.group-name { color: var(--text); }
 .group-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.08em;

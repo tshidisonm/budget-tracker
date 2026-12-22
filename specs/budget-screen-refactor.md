@@ -88,12 +88,22 @@ instead of starting from the built-in defaults.
 ### Groups
 - **Create** a group from the edit sheet's **+ New group…**, which asks for a
   name. New groups go last.
-- **Rename or delete** a group by tapping its heading, which opens a small
+- **Rename or delete** a group with the **✎** button on its heading, which opens a small
   sheet with the name, **Save**, **Delete group** and **Cancel**. Deleting a
   group moves its items to Other and asks to confirm first.
 - **Reorder** groups with **Move up** and **Move down** in the same sheet.
 - Groups apply to every month. An item's group belongs to that item in that
   month, and new months copy it.
+
+### Collapsing groups (added 2026-12-21)
+- Tapping a group heading (Other too) collapses or expands it; a chevron
+  shows which. The **✎** button on the heading opens the group sheet.
+- A collapsed group shows only its heading: the name, "2 of 3 paid" (when it
+  has items) and its subtotal. Its comment and items are hidden.
+- Collapsed groups are remembered on this device, across months and restarts,
+  in `localStorage`. They are not synced or backed up, so the Drive format is
+  unchanged. Signing out forgets them along with the rest of the local data.
+- A budget with no groups has no headings, so nothing can be collapsed.
 
 ### New months
 - Creating a month copies the **latest earlier month that exists**: every live
@@ -171,6 +181,9 @@ instead of starting from the built-in defaults.
 13. Given two devices on one account, when device 1 creates a group and marks an item paid, then after both back up, device 2 shows the group and the paid item.
 14. Given a version 2 `budget_data.json`, when the user signs in, then it loads (no groups, nothing paid) and the next backup writes version 3 with the data unchanged.
 15. Given the month bar, then there's no "+ New month" button, and `›` on the latest month creates the next one.
+16. Given a group with 3 items, 1 paid, when the user taps its heading, then its items and comment hide and the heading shows "1 of 3 paid" and the subtotal; tapping again shows them.
+17. Given a collapsed group, when the user changes month or reopens the app, then it is still collapsed; after signing out and in again, every group is expanded.
+18. Given a group heading, when the user taps its ✎, then the group sheet opens and the group does not collapse.
 
 ## Open questions
 - None blocking.

@@ -114,9 +114,35 @@ function renderRow(c) {
   return li;
 }
 
+// Collapsed groups (specs/budget-screen-refactor.md, "Collapsing groups"):
+// remembered on this device only, as group uids ('' for Other). db.js
+// wipeLocal() forgets them on sign-out.
+const LS_COLLAPSED = 'budget-ledger-collapsed';
+
+function collapsedGroups() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LS_COLLAPSED));
+    return new Set(Array.isArray(v) ? v : []);
+  } catch (e) {
+    return new Set();
+  }
+}
+
+function toggleCollapsed(key) {
+  const set = collapsedGroups();
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
+  localStorage.setItem(LS_COLLAPSED, JSON.stringify([...set]));
+  if (state.monthId !== null) loadMonth(state.monthId);
+}
+
+const CHEVRON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>';
+const PENCIL_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z M13.5 6.5l4 4" /></svg>';
+
 // Groups in their order, then Other. The Other heading is shown only when
 // there are other groups, so a budget without groups is a plain list. Each
 // heading shows its comment for the month (specs/group-comments.md) beneath it.
+// Tapping a heading collapses or expands the group; its ✎ opens the group sheet.
 function renderItems(categories, notes = {}) {
   const body = $('#ledgerBody');
   body.innerHTML = '';
@@ -127,19 +153,37 @@ function renderItems(categories, notes = {}) {
   categories.forEach((c) => (byUid.get(c.grp) || other).items.push(c));
   if (other.items.length || !sections.length) sections.push(other);
 
+  const collapsed = collapsedGroups();
   sections.forEach((sec) => {
     const wrap = el('section', 'group');
+    const key = sec.uid || '';
     if (sections.length > 1 || sec.uid) {
+      const isCollapsed = collapsed.has(key);
       const subtotal = sec.items.reduce((s, c) => s + Number(c.planned), 0);
-      const head = el('button', 'group-head');
-      head.type = 'button';
-      head.dataset.group = sec.uid || '';
-      head.setAttribute('aria-label', sec.uid
-        ? `${sec.name} group, ${fmtR(subtotal)}. Edit group`
-        : `Other, ${fmtR(subtotal)}. Edit comment`);
-      head.append(el('span', 'group-name', sec.name), el('span', 'group-total', fmtR(subtotal)));
+      const paid = sec.items.filter((c) => c.paid).length;
+      const head = el('div', 'group-head');
+      head.dataset.group = key;
+      const toggle = el('button', 'group-toggle');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', String(!isCollapsed));
+      toggle.insertAdjacentHTML('beforeend', CHEVRON_SVG);
+      toggle.appendChild(el('span', 'group-name', sec.name));
+      if (isCollapsed && sec.items.length) {
+        toggle.appendChild(el('span', 'group-paid', `${paid} of ${sec.items.length} paid`));
+      }
+      toggle.appendChild(el('span', 'group-total', fmtR(subtotal)));
+      const edit = el('button', 'group-edit');
+      edit.type = 'button';
+      edit.setAttribute('aria-label', sec.uid ? `Edit the ${sec.name} group` : 'Edit the comment for Other');
+      edit.innerHTML = PENCIL_SVG;
+      head.append(toggle, edit);
       wrap.appendChild(head);
-      const note = notes[sec.uid || ''];
+      if (isCollapsed) {
+        wrap.classList.add('collapsed');
+        body.appendChild(wrap);
+        return;
+      }
+      const note = notes[key];
       if (note) wrap.appendChild(el('p', 'group-note', note));
     }
     const ul = el('ul', 'items');
@@ -267,9 +311,10 @@ function wireEvents() {
       swallowClick = false;
       return;
     }
-    const head = e.target.closest('.group-head[data-group]');
+    const head = e.target.closest('.group-head');
     if (head) {
-      window.ItemSheets.openGroup(head.dataset.group);
+      if (e.target.closest('.group-edit')) window.ItemSheets.openGroup(head.dataset.group);
+      else if (e.target.closest('.group-toggle')) toggleCollapsed(head.dataset.group);
       return;
     }
     const li = e.target.closest('.item');

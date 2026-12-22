@@ -120,9 +120,10 @@ copies pick up the new version.
   bottom.
 - **Groups:** choose **+ New group…** in an item's sheet to make one (for
   example "Fixed bills" or "Car"). Each group gets a heading with its subtotal.
-  Tap a heading to rename, move or delete the group. Items without a group are
+  Tap a heading to collapse or expand the group (this device remembers it);
+  tap its **✎** to rename, move or delete the group. Items without a group are
   under **Other**.
-- **Comments:** tap a group's heading (Other too) and type in **Comment for
+- **Comments:** tap a group's **✎** (Other too) and type in **Comment for
   <month>** to leave a note for that month, such as "Rent went up by R500". It
   shows under the heading. Each month has its own comments, and new months
   start without any. Empty the box to remove one. See `specs/group-comments.md`.

@@ -350,6 +350,7 @@ function closeLocal() {
 // database and the IndexedDB database. The store is cleared first, so the data
 // is gone even if another open tab delays deleting the database itself.
 async function wipeLocal() {
+  if (typeof localStorage !== 'undefined') localStorage.removeItem('budget-ledger-collapsed'); // collapsed groups (app.js)
   if (db) {
     db.close();
     db = null;
